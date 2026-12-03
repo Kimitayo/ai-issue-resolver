@@ -1,0 +1,17 @@
+# Virtual environments
+.venv/
+venv/
+.ai-issue-resolver/
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# macOS
+.DS_Store
