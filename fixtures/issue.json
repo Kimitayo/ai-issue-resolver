@@ -1,0 +1,1 @@
+{"case_id":"demo-1","repository":"example/demo","issue_number":1,"title":"Lista vazia causa erro","description":"average([]) deve retornar None; entradas não vazias devem preservar a média.","base_commit":"0000000000000000000000000000000000000000","python_version":"3.12","seed":42,"selection_reason":"Bug localizado e testável (fixture fictícia)."}
