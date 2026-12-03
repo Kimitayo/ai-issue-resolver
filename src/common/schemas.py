@@ -1,5 +1,7 @@
 """Contratos compartilhados: não incluem respostas de referência nem testes ocultos no caso público."""
 from typing import Literal
+from hashlib import sha256
+import json
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Architecture = Literal['workflow', 'single_agent', 'multi_agent']
@@ -21,6 +23,30 @@ class IssueCase(Contract):
     python_version: str
     seed: int
     selection_reason: str
+
+class SelectionResult(Contract):
+    status: Literal['selected', 'no_eligible_issue', 'error']
+    seed: int
+    eligible_issue_numbers: tuple[int, ...] = ()
+    case: IssueCase | None = None
+    message: str = ''
+
+    @model_validator(mode='after')
+    def validate_selection(self):
+        from .selection import choose_issue
+        ids = self.eligible_issue_numbers
+        if ids != tuple(sorted(set(ids))) or any(i <= 0 for i in ids):
+            raise ValueError('IDs devem ser positivos, únicos e ordenados')
+        if self.status == 'selected':
+            if not self.case or not ids or self.case.seed != self.seed:
+                raise ValueError('Seleção exige caso, candidatos e seed correspondente')
+            if self.case.issue_number != choose_issue(ids, self.seed):
+                raise ValueError('Issue incompatível com a seleção determinística')
+        elif self.case is not None or not self.message:
+            raise ValueError('Falha exige mensagem e não pode conter caso')
+        if self.status == 'no_eligible_issue' and ids:
+            raise ValueError('Lista de elegíveis deve estar vazia')
+        return self
 
 class Environment(Contract):
     workspace_id: str
@@ -56,6 +82,31 @@ class ResolutionResult(Contract):
     status: Literal['candidate', 'failed', 'budget_exceeded']
     metrics: Metrics
 
+class PrivateTestFile(Contract):
+    path: str = Field(min_length=1)
+    content: str = Field(min_length=1)
+
+class PrivateTestBundle(Contract):
+    """Artefato privado; somente o avaliador e seu executor podem recebê-lo."""
+    case_id: str
+    files: tuple[PrivateTestFile, ...] = Field(min_length=1)
+
+    @model_validator(mode='after')
+    def validate_paths(self):
+        paths = [f.path for f in self.files]
+        if len(set(paths)) != len(paths):
+            raise ValueError('Arquivos duplicados')
+        for path in paths:
+            if (any(part in ('', '.', '..') for part in path.split('/'))
+                or '\\' in path or ':' in path or not path.endswith('.py')):
+                raise ValueError('Caminho de teste privado inválido')
+        return self
+
+    def digest(self) -> str:
+        payload = json.dumps(self.model_dump(mode='json'), sort_keys=True,
+                             ensure_ascii=False, separators=(',', ':'))
+        return sha256(payload.encode('utf-8')).hexdigest()
+
 class Rubric(Contract):
     criterion_id: str
     description: str
@@ -69,6 +120,7 @@ class RubricSet(Contract):
     rubric_id: str
     criteria: tuple[Rubric, ...] = Field(min_length=1)
     private_test_bundle_id: str
+    private_test_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
     @model_validator(mode='after')
     def validate_criteria(self):
         if sum(c.weight for c in self.criteria) != 100:
@@ -95,3 +147,10 @@ class EvaluationResult(Contract):
     no_new_regressions: bool
     security_passed: bool
     metrics: Metrics
+
+    @model_validator(mode='after')
+    def validate_gates(self):
+        if self.status == 'passed' and not all((self.reproduction_passed,
+                self.no_new_regressions, self.security_passed)):
+            raise ValueError('Aprovação exige todos os gates obrigatórios')
+        return self
