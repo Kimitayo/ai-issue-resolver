@@ -1,5 +1,5 @@
 """
-Aqui será disponibilizado o estado compartilhado entre os agentes.
+Aqui será disponibilizado o estado compartilhado entre os agentes e a função do estado inicial.
 - issue
 - orçamento disponivel
 - informações sobre a implementação (diagnóstico, plano, patch, arquivos modificados)
@@ -33,8 +33,25 @@ class MultiAgentState(TypedDict):
     last_error: str | None  # qualquer agente
 
     # coordenacao e A2A
-    next_agent: Literal['investigator', 'implementer', 'tester', 'finish'] # qual agente deve agir a seguir
+    next_agent: None | Literal['investigator', 'implementer', 'tester', 'finish'] # qual agente deve agir a seguir
     agent_tasks: dict[str, str] # registrar os IDs das tarefas A2A abertas
     agent_results: dict[str, str] # registrar os resultados das tarefas A2A concluídas
 
 
+def create_initial_state(case: IssueCase, budget: Budget) -> 'MultiAgentState':
+    return MultiAgentState(
+        case=case,
+        budget=budget,
+        findings=[],
+        diagnosis='',
+        plan='',
+        patch='',
+        modified_files=[],
+        test_results=[],
+        attempts=0,
+        tool_calls_used=0,
+        last_error=None,
+        next_agent=None,
+        agent_tasks={},
+        agent_results={},
+    )
