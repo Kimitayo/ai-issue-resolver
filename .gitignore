@@ -2,6 +2,7 @@
 .venv/
 venv/
 .ai-issue-resolver/
+.ai-issue
 
 # Environment variables and credentials
 .env
