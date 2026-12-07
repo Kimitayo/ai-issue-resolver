@@ -5,7 +5,8 @@ import pytest
 from src.common.contracts import Evaluator
 from src.common.schemas import (IssueCase, Metrics, PrivateTestBundle, PrivateTestFile,
                                 ResolutionResult, Rubric, RubricSet, ToolResult)
-from src.evaluation.evaluator import IssueEvaluator, parse_report, security_violations
+from src.evaluation.evaluator import IssueEvaluator, security_violations
+from src.evaluation.report import parse_report
 from src.evaluation.store import ArtifactStore
 from tests.evaluation.fake_tools import FakeEvaluationTools, make_patch
 

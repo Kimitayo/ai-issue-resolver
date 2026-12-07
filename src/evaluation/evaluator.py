@@ -8,19 +8,22 @@ apply_patch -> testes privados -> suíte pública da baseline -> critérios -> n
   ferramenta quebrou, critério obrigatório de juiz sem juiz). O motivo vai na evidência
   de cada critério, porque EvaluationResult não tem campo de mensagem.
 
+generate delega para generator.generate_rubrics; o relatório da geração (tentativas,
+motivos, baseline, métricas) fica em last_generation, e caso inválido levanta InvalidCaseError.
+
 Sem juiz LLM por enquanto: critério 'judge' opcional recebe 0 com evidência explícita.
 """
-import re
 import time
 
 from src.common.contracts import EvaluationTools
 from src.common.schemas import (CriterionResult, EvaluationResult, IssueCase, Metrics,
                                 ResolutionResult, RubricSet)
+from src.evaluation.generator import (DEFAULT_MAX_ATTEMPTS, GenerationReport, Proposer,
+                                      generate_rubrics)
+from src.evaluation.report import parse_report
 from src.evaluation.scoring import ScoringError, decide_status, weighted_score
 from src.evaluation.store import ArtifactStore, FrozenCase, IntegrityError
 
-# linhas do resumo do `pytest -rA`: "PASSED a.py::t", "FAILED a.py::t - Erro: msg", "ERROR a.py"
-REPORT_LINE = re.compile(r'^(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) (\S+)(?: - (.*))?$')
 NO_JUDGE = 'Juiz LLM não configurado; critério qualitativo não avaliado.'
 
 
@@ -30,15 +33,6 @@ class _Invalid(Exception):
 
 class _Failed(Exception):
     """Falha atribuída ao patch, antes de rodar testes."""
-
-
-def parse_report(output: str) -> dict[str, tuple[str, str]]:
-    """node id (ou arquivo, em erro de coleta) -> (status, mensagem)."""
-    report = {}
-    for line in output.splitlines():
-        if m := REPORT_LINE.match(line.strip()):
-            report[m.group(2)] = (m.group(1), m.group(3) or '')
-    return report
 
 
 def outcome(node_id: str, report: dict[str, tuple[str, str]]) -> tuple[str, str]:
@@ -89,11 +83,19 @@ def security_violations(patch: str) -> list[str]:
 
 
 class IssueEvaluator:
-    def __init__(self, store: ArtifactStore):
+    def __init__(self, store: ArtifactStore, proposer: Proposer | None = None,
+                 max_generation_attempts: int = DEFAULT_MAX_ATTEMPTS):
         self.store = store
+        self.proposer = proposer
+        self.max_generation_attempts = max_generation_attempts
+        self.last_generation: GenerationReport | None = None
 
     def generate(self, case: IssueCase, tools: EvaluationTools) -> RubricSet:
-        raise NotImplementedError('Gerador entra no próximo commit')
+        if self.proposer is None:
+            raise ValueError('IssueEvaluator sem proposer não gera rubricas')
+        rubrics, self.last_generation = generate_rubrics(case, tools, self.store, self.proposer,
+                                                         self.max_generation_attempts)
+        return rubrics
 
     def evaluate(self, case: IssueCase, rubrics: RubricSet, result: ResolutionResult,
                  tools: EvaluationTools) -> EvaluationResult:
