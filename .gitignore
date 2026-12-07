@@ -15,3 +15,5 @@ __pycache__/
 
 # macOS
 .DS_Store
+# Artefatos privados da avaliação (testes e rubricas congelados)
+private_eval/
