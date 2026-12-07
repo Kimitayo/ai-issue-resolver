@@ -24,6 +24,7 @@ RUBRICS = RubricSet(case_id='demo-1', rubric_id='rubric-demo-1', criteria=CRITER
                     private_test_bundle_id='tests-demo-1', private_test_sha256=BUNDLE.digest())
 TESTS = {'empty_input': (f'{TEST_FILE}::test_empty_input',),
          'normal_input': (f'{TEST_FILE}::test_normal_average',)}
+REPRO = (f'{TEST_FILE}::test_empty_input',)
 
 
 @pytest.fixture
@@ -32,35 +33,42 @@ def store(tmp_path):
 
 
 def test_freeze_and_load_roundtrip(store):
-    manifest = store.freeze(RUBRICS, BUNDLE, TESTS)
+    manifest = store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
     frozen = store.load('demo-1')
     assert frozen.rubrics == RUBRICS and frozen.bundle == BUNDLE and frozen.manifest == manifest
     assert frozen.manifest.criterion_tests == TESTS
+    assert frozen.manifest.reproduction_tests == REPRO
+
+
+@pytest.mark.parametrize('repro', [(), (f'{TEST_FILE}::test_unmapped',)])
+def test_rejects_reproduction_tests_outside_map(store, repro):
+    with pytest.raises(IntegrityError, match='reprodução'):
+        store.freeze(RUBRICS, BUNDLE, TESTS, repro)
 
 
 def test_files_are_private_and_read_only(store):
-    store.freeze(RUBRICS, BUNDLE, TESTS)
+    store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
     case_dir = store.root / 'demo-1'
     assert stat.S_IMODE(os.stat(case_dir).st_mode) == 0o700
     assert all(stat.S_IMODE(os.stat(p).st_mode) == 0o400 for p in case_dir.iterdir())
 
 
 def test_cannot_freeze_twice(store):
-    store.freeze(RUBRICS, BUNDLE, TESTS)
+    store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
     with pytest.raises(IntegrityError, match='já congelado'):
-        store.freeze(RUBRICS, BUNDLE, TESTS)
+        store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
 
 
 def test_rejects_bundle_hash_mismatch(store):
     other = RUBRICS.model_copy(update={'private_test_sha256': 'f' * 64})
     with pytest.raises(IntegrityError, match='Hash'):
-        store.freeze(other, BUNDLE, TESTS)
+        store.freeze(other, BUNDLE, TESTS, REPRO)
 
 
 def test_rejects_bundle_from_other_case(store):
     other = PrivateTestBundle(case_id='demo-2', files=BUNDLE.files)
     with pytest.raises(IntegrityError, match='casos diferentes'):
-        store.freeze(RUBRICS.model_copy(update={'private_test_sha256': other.digest()}), other, TESTS)
+        store.freeze(RUBRICS.model_copy(update={'private_test_sha256': other.digest()}), other, TESTS, REPRO)
 
 
 @pytest.mark.parametrize('tests', [
@@ -72,7 +80,7 @@ def test_rejects_bundle_from_other_case(store):
 ])
 def test_rejects_bad_criterion_test_map(store, tests):
     with pytest.raises(IntegrityError):
-        store.freeze(RUBRICS, BUNDLE, tests)
+        store.freeze(RUBRICS, BUNDLE, tests, REPRO)
     assert not (store.root / 'demo-1').exists()
 
 
@@ -83,7 +91,7 @@ def _tamper(store, name, old, new):
 
 
 def test_detects_tampered_rubric_weight(store):
-    store.freeze(RUBRICS, BUNDLE, TESTS)
+    store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
     _tamper(store, 'rubrics', '"weight": 50', '"weight": 40')
     _tamper(store, 'rubrics', '"weight": 35', '"weight": 45')
     with pytest.raises(IntegrityError, match='Rubrica alterada'):
@@ -91,7 +99,7 @@ def test_detects_tampered_rubric_weight(store):
 
 
 def test_detects_tampered_private_test(store):
-    store.freeze(RUBRICS, BUNDLE, TESTS)
+    store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
     _tamper(store, 'bundle', 'is None', 'is not None')
     with pytest.raises(IntegrityError, match='Hash'):
         store.load('demo-1')
@@ -100,7 +108,7 @@ def test_detects_tampered_private_test(store):
 def test_missing_or_corrupted_case(store):
     with pytest.raises(IntegrityError, match='ausentes'):
         store.load('demo-1')
-    store.freeze(RUBRICS, BUNDLE, TESTS)
+    store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
     _tamper(store, 'manifest', '{', '[')
     with pytest.raises(IntegrityError, match='corrompidos'):
         store.load('demo-1')

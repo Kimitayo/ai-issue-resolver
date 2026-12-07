@@ -4,8 +4,10 @@ Um caso é gravado uma única vez (sem sobrescrever) e relido sempre com confer�
 hash: o do bundle vem do contrato (RubricSet.private_test_sha256) e o da rubrica fica no
 manifesto, para detectar peso ou critério alterado depois da geração.
 
-O manifesto também guarda o mapa criterion_id -> testes pytest, que o contrato Rubric
-não comporta (extra='forbid').
+O manifesto também guarda o que o contrato Rubric não comporta (extra='forbid'):
+- criterion_tests: criterion_id -> testes pytest que o verificam;
+- reproduction_tests: testes que falharam no original pelo motivo da issue (fail-to-pass);
+- public_baseline: testes públicos da biblioteca que passavam no original (pass-to-pass).
 """
 import json
 import os
@@ -31,6 +33,8 @@ class Manifest(BaseModel):
     private_test_bundle_id: str
     private_test_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
     criterion_tests: dict[str, tuple[str, ...]]
+    reproduction_tests: tuple[str, ...] = Field(min_length=1)
+    public_baseline: tuple[str, ...] = ()
 
 
 class FrozenCase(BaseModel):
@@ -47,7 +51,8 @@ def rubric_digest(rubrics: RubricSet) -> str:
 
 
 def check_consistency(rubrics: RubricSet, bundle: PrivateTestBundle,
-                      criterion_tests: dict[str, tuple[str, ...]]) -> None:
+                      criterion_tests: dict[str, tuple[str, ...]],
+                      reproduction_tests: tuple[str, ...]) -> None:
     if bundle.case_id != rubrics.case_id:
         raise IntegrityError('Bundle e rubrica de casos diferentes')
     if bundle.digest() != rubrics.private_test_sha256:
@@ -62,6 +67,9 @@ def check_consistency(rubrics: RubricSet, bundle: PrivateTestBundle,
         for node_id in node_ids:
             if node_id.split('::', 1)[0] not in files or '::' not in node_id:
                 raise IntegrityError(f'Teste {node_id} não existe no bundle')
+    mapped = {n for nodes in criterion_tests.values() for n in nodes}
+    if not reproduction_tests or not set(reproduction_tests) <= mapped:
+        raise IntegrityError('Testes de reprodução precisam estar entre os testes mapeados')
 
 
 class ArtifactStore:
@@ -74,13 +82,15 @@ class ArtifactStore:
         return self.root / case_id
 
     def freeze(self, rubrics: RubricSet, bundle: PrivateTestBundle,
-               criterion_tests: dict[str, tuple[str, ...]]) -> Manifest:
-        check_consistency(rubrics, bundle, criterion_tests)
+               criterion_tests: dict[str, tuple[str, ...]], reproduction_tests: tuple[str, ...],
+               public_baseline: tuple[str, ...] = ()) -> Manifest:
+        check_consistency(rubrics, bundle, criterion_tests, reproduction_tests)
         manifest = Manifest(case_id=rubrics.case_id, rubric_id=rubrics.rubric_id,
                             rubric_sha256=rubric_digest(rubrics),
                             private_test_bundle_id=rubrics.private_test_bundle_id,
                             private_test_sha256=rubrics.private_test_sha256,
-                            criterion_tests=criterion_tests)
+                            criterion_tests=criterion_tests,
+                            reproduction_tests=reproduction_tests, public_baseline=public_baseline)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         case_dir = self._dir(rubrics.case_id)
         try:
@@ -106,5 +116,5 @@ class ArtifactStore:
         if (manifest.case_id, manifest.rubric_id, manifest.private_test_sha256) != (
                 case_id, rubrics.rubric_id, rubrics.private_test_sha256):
             raise IntegrityError('Manifesto não corresponde à rubrica')
-        check_consistency(rubrics, bundle, manifest.criterion_tests)
+        check_consistency(rubrics, bundle, manifest.criterion_tests, manifest.reproduction_tests)
         return FrozenCase(rubrics=rubrics, bundle=bundle, manifest=manifest)

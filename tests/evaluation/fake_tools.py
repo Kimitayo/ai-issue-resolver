@@ -22,9 +22,9 @@ TIMEOUT_SECONDS = 60
 
 
 def make_patch(path: str, old: str, new: str) -> str:
-    """Diff unificado no formato do git_diff, para montar patches de teste."""
+    """Diff unificado no formato do git diff (arquivo novo vem de /dev/null)."""
     return ''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
-                                        fromfile=f'a/{path}', tofile=f'b/{path}'))
+                                        fromfile=f'a/{path}' if old else '/dev/null', tofile=f'b/{path}'))
 
 
 class FakeEvaluationTools:
@@ -69,6 +69,7 @@ class FakeEvaluationTools:
         target = self._resolve(path)
         if not target:
             return ToolResult(ok=False, error='Caminho fora do workspace')
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
         return ToolResult(ok=True, output='Arquivo atualizado')
 
