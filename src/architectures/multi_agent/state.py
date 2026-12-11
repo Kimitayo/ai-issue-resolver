@@ -1,44 +1,66 @@
-"""
-Aqui será disponibilizado o estado compartilhado entre os agentes e a função do estado inicial.
-- issue
-- orçamento disponivel
-- informações sobre a implementação (diagnóstico, plano, patch, arquivos modificados)
-- resultados dos testes
-- informações de coordenação entre os agentes (qual agente deve agir a seguir, tarefas A2A abertas e concluídas)
-"""
 
+"""
+Estado compartilhado entre os agentes da arquitetura multiagente
+
+Responsabilidades
+- Armazenar a issue e o orçamento
+- Compartilhar informações produzidas pelos especialistas
+- Registrar resultados dos testes
+- Controlar tentativas e chamadas de ferramentas
+- Registrar decisões e instruções do Supervisor
+- Armazenar informações de coordenação A2A
+"""
 
 from typing import TypedDict, Literal
 
 from src.common.schemas import IssueCase, Budget, ToolResult
 
+
 class MultiAgentState(TypedDict):
-    # informações recebidas
-    case: IssueCase # a issue selecionada
-    budget: Budget # o orçamento disponível
+    # Informações recebidas
+    case: IssueCase
+    budget: Budget
 
-    # informações produzidas pelos agentes
-    findings: list[str] # investigador
-    diagnosis: str # investigador
-    plan: str # implementador
+    # Informações produzidas pelo investigador
+    findings: list[str]
+    diagnosis: str
 
-    # implementação
-    patch: str # implementador
-    modified_files: list[str] # implementador
+    # Informações produzidas pelo implementador
+    plan: str
+    patch: str
+    modified_files: list[str]
 
-    # testes e execucao
-    test_results: list[ToolResult] # testador
-    attempts: int # controle da execucao
-    tool_calls_used: int # controle da execucao
-    last_error: str | None  # qualquer agente
+    # Informações produzidas pelo testador
+    test_results: list[ToolResult]
 
-    # coordenacao e A2A
-    next_agent: None | Literal['investigator', 'implementer', 'tester', 'finish'] # qual agente deve agir a seguir
-    agent_tasks: dict[str, str] # registrar os IDs das tarefas A2A abertas
-    agent_results: dict[str, str] # registrar os resultados das tarefas A2A concluídas
+    # Controle da execução
+    attempts: int
+    tool_calls_used: int
+    last_error: str | None
+
+    # Decisões e instruções do Supervisor
+    next_agent: None | Literal[
+        'investigator',
+        'implementer',
+        'tester',
+        'finish'
+    ]
+    supervisor_reasoning: str
+    agent_instruction: str
+
+    # Coordenação A2A
+    agent_tasks: dict[str, str]
+    agent_results: dict[str, str]
 
 
-def create_initial_state(case: IssueCase, budget: Budget) -> 'MultiAgentState':
+def create_initial_state(
+    case: IssueCase,
+    budget: Budget
+) -> MultiAgentState:
+    """
+    Cria o estado inicial de uma execução multiagente
+    """
+
     return MultiAgentState(
         case=case,
         budget=budget,
@@ -52,6 +74,8 @@ def create_initial_state(case: IssueCase, budget: Budget) -> 'MultiAgentState':
         tool_calls_used=0,
         last_error=None,
         next_agent=None,
+        supervisor_reasoning='',
+        agent_instruction='',
         agent_tasks={},
         agent_results={},
     )

@@ -59,6 +59,8 @@ def test_initial_state_has_all_expected_fields():
         "tool_calls_used",
         "last_error",
         "next_agent",
+        "supervisor_reasoning",
+        "agent_instruction",
         "agent_tasks",
         "agent_results",
     }
