@@ -234,6 +234,74 @@ class BudgetController:
 
             self._refresh_limits()
 
+
+    def record_remote_usage(
+        self,
+        tool_calls: int,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        exhausted_reason: str | None = None,
+    ) -> None:
+        """Registra o consumo informado por um agente remoto"""
+
+        # Valida a quantidade de chamadas recebidas
+        if (
+            not isinstance(tool_calls, int)
+            or isinstance(tool_calls, bool)
+            or tool_calls < 0
+        ):
+            raise ValueError("Quantidade de chamadas inválida")
+
+        # Valida os tokens recebidos
+        for value in (input_tokens, output_tokens):
+            if value is not None and (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or value < 0
+            ):
+                raise ValueError("Quantidade de tokens inválida")
+
+        # Valida o motivo de esgotamento informado
+        valid_reasons = {
+            "max_seconds",
+            "max_tool_calls",
+            "max_tokens",
+        }
+
+        if (
+            exhausted_reason is not None
+            and exhausted_reason not in valid_reasons
+        ):
+            raise ValueError("Motivo de esgotamento inválido")
+
+        with self._lock:
+
+            # Registra as chamadas que já aconteceram no servidor remoto
+            self._tool_calls += tool_calls
+
+            # Atualiza os tokens de entrada
+            if input_tokens is not None:
+                self._input_tokens = (
+                    (self._input_tokens or 0) + input_tokens
+                )
+
+            # Atualiza os tokens de saída
+            if output_tokens is not None:
+                self._output_tokens = (
+                    (self._output_tokens or 0) + output_tokens
+                )
+
+            # Preserva o motivo de esgotamento informado pelo especialista
+            if (
+                self._exhausted_reason is None
+                and exhausted_reason is not None
+            ):
+                self._exhausted_reason = exhausted_reason
+
+            # Reavalia os limites globais
+            self._refresh_limits()
+
+
     @property
     def is_exhausted(self) -> bool:
         """Indica se algum limite global foi esgotado."""
