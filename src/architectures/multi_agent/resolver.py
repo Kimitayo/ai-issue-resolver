@@ -7,8 +7,8 @@ Responsabilidades
 - Receber a issue, as ferramentas e o orçamento
 - Instanciar o Executor multiagente
 - Executar o grafo LangGraph
+- Recuperar as métricas do BudgetSnapshot
 - Consolidar os resultados dos especialistas
-- Registrar métricas da execução
 - Produzir um ResolutionResult padronizado
 """
 
@@ -56,7 +56,7 @@ class MultiAgentResolver(Resolver):
         Executa a arquitetura multiagente e devolve o resultado padronizado
         """
 
-        # Inicia a medicao do tempo de execucao
+        # Inicia a medicao externa do tempo de execucao
         start_time = perf_counter()
 
         # Instancia o Executor com as dependencias recebidas
@@ -72,16 +72,37 @@ class MultiAgentResolver(Resolver):
             budget=budget,
         )
 
-        # Calcula o tempo total da execucao
-        latency = perf_counter() - start_time
+        # Calcula o tempo externo como alternativa de medicao
+        elapsed_time = perf_counter() - start_time
+
+        # Recupera o snapshot produzido pelo Executor
+        snapshot = getattr(executor, "budget_snapshot", None)
+
+        # Utiliza as metricas centralizadas quando disponiveis
+        if snapshot is not None:
+
+            attempts = snapshot.attempts
+            tool_calls = snapshot.tool_calls
+            input_tokens = snapshot.input_tokens
+            output_tokens = snapshot.output_tokens
+            latency = snapshot.elapsed_seconds
+            exhausted_reason = snapshot.exhausted_reason
+
+        else:
+
+            # Mantem compatibilidade com executores sem snapshot
+            attempts = state.get("attempts", 0)
+            tool_calls = state.get("tool_calls_used", 0)
+            input_tokens = None
+            output_tokens = None
+            latency = elapsed_time
+            exhausted_reason = None
 
         # Recupera os resultados produzidos pelos especialistas
         diagnosis = state.get("diagnosis", "")
         findings = state.get("findings", [])
         patch = state.get("patch", "")
         modified_files = state.get("modified_files", [])
-        attempts = state.get("attempts", 0)
-        tool_calls = state.get("tool_calls_used", 0)
         test_results = state.get("test_results", [])
         last_error = state.get("last_error")
 
@@ -127,6 +148,12 @@ class MultiAgentResolver(Resolver):
                 f"Ocorrencias da execucao:\n{last_error}"
             )
 
+        # Registra o motivo de esgotamento do orcamento
+        if exhausted_reason:
+            diagnosis_sections.append(
+                f"Orcamento esgotado: {exhausted_reason}"
+            )
+
         # Consolida o diagnostico final
         final_diagnosis = (
             "\n\n".join(diagnosis_sections)
@@ -135,11 +162,12 @@ class MultiAgentResolver(Resolver):
 
         # Identifica o esgotamento do orcamento
         budget_exceeded = (
-            latency >= budget.max_seconds
+            exhausted_reason is not None
+            or latency >= budget.max_seconds
             or tool_calls >= budget.max_tool_calls
             or (
                 last_error is not None
-                and "orçamento" in last_error.casefold()
+                and "orcamento" in last_error.casefold()
             )
         )
 
@@ -156,10 +184,10 @@ class MultiAgentResolver(Resolver):
         else:
             status = "failed"
 
-        # Registra os indicadores da execucao
+        # Registra os indicadores reais da execucao
         metrics = Metrics(
-            input_tokens=None,
-            output_tokens=None,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             latency_seconds=latency,
             cost_usd=None,
             tool_calls=tool_calls,

@@ -11,6 +11,7 @@ Verifica
 - Tratamento de falhas e tentativas esgotadas
 - Identificacao de orcamento excedido
 - Registro das metricas
+- Integracao com BudgetSnapshot
 """
 
 import pytest
@@ -24,8 +25,12 @@ from src.common.schemas import (
 from src.architectures.multi_agent import resolver as resolver_module
 from src.architectures.multi_agent.resolver import MultiAgentResolver
 
+from src.architectures.multi_agent.budget import BudgetSnapshot
+
 
 def create_case():
+    """Cria uma issue ficticia para os testes"""
+
     return IssueCase(
         case_id="case-001",
         repository="owner/repository",
@@ -40,6 +45,8 @@ def create_case():
 
 
 def create_state(**overrides):
+    """Cria um estado ficticio da arquitetura multiagente"""
+
     state = {
         "diagnosis": "A causa esta na funcao de validacao",
         "findings": [
@@ -65,7 +72,14 @@ def create_state(**overrides):
     return state
 
 
-def execute_resolver(monkeypatch, state, budget=None, elapsed=1.5):
+def execute_resolver(
+    monkeypatch,
+    state,
+    budget=None,
+    elapsed=1.5,
+):
+    """Executa o Resolver com um Executor ficticio"""
+
     executor_data = {}
 
     class FakeExecutor:
@@ -74,6 +88,7 @@ def execute_resolver(monkeypatch, state, budget=None, elapsed=1.5):
             executor_data["llm"] = llm
             executor_data["tools"] = tools
             executor_data["recursion_limit"] = recursion_limit
+            self.budget_snapshot = None
 
         def execute(self, case, budget):
             executor_data["case"] = case
@@ -277,3 +292,90 @@ def test_resolver_rejects_invalid_recursion_limit():
             llm=object(),
             recursion_limit=0,
         )
+
+
+# ============================================================
+# TESTES DE INTEGRACAO COM BUDGET SNAPSHOT
+# ============================================================
+
+def test_resolver_uses_budget_snapshot(monkeypatch):
+    """Verifica se o Resolver recupera as metricas centralizadas"""
+
+    snapshot = BudgetSnapshot(
+        attempts=2,
+        tool_calls=8,
+        input_tokens=1200,
+        output_tokens=300,
+        elapsed_seconds=4.25,
+        exhausted_reason=None,
+    )
+
+    class FakeExecutor:
+
+        def __init__(self, llm, tools, recursion_limit):
+            self.budget_snapshot = None
+
+        def execute(self, case, budget):
+            self.budget_snapshot = snapshot
+            return create_state()
+
+    monkeypatch.setattr(
+        resolver_module,
+        "MultiAgentExecutor",
+        FakeExecutor,
+    )
+
+    resolver = MultiAgentResolver(llm=object())
+
+    result = resolver.resolve(
+        case=create_case(),
+        tools=object(),
+        budget=Budget(),
+    )
+
+    assert result.attempts == 2
+    assert result.metrics.input_tokens == 1200
+    assert result.metrics.output_tokens == 300
+    assert result.metrics.latency_seconds == 4.25
+    assert result.metrics.tool_calls == 8
+
+
+def test_resolver_identifies_token_budget_exceeded(monkeypatch):
+    """Verifica o encerramento por esgotamento de tokens"""
+
+    snapshot = BudgetSnapshot(
+        attempts=1,
+        tool_calls=5,
+        input_tokens=30000,
+        output_tokens=10000,
+        elapsed_seconds=10,
+        exhausted_reason="max_tokens",
+    )
+
+    class FakeExecutor:
+
+        def __init__(self, llm, tools, recursion_limit):
+            self.budget_snapshot = None
+
+        def execute(self, case, budget):
+            self.budget_snapshot = snapshot
+            return create_state()
+
+    monkeypatch.setattr(
+        resolver_module,
+        "MultiAgentExecutor",
+        FakeExecutor,
+    )
+
+    resolver = MultiAgentResolver(llm=object())
+
+    result = resolver.resolve(
+        case=create_case(),
+        tools=object(),
+        budget=Budget(),
+    )
+
+    assert result.status == "budget_exceeded"
+    assert "max_tokens" in result.diagnosis
+    assert result.metrics.input_tokens == 30000
+    assert result.metrics.output_tokens == 10000
