@@ -7,15 +7,15 @@ Responsabilidades
 - Receber as ferramentas do workspace
 - Criar um controlador global por execução
 - Instanciar os três especialistas
+- Permitir Investigator local ou remoto via A2A
 - Instanciar o Supervisor
 - Compartilhar os adaptadores de orçamento
 - Construir o grafo multiagente
-- Criar o estado inicial
 - Executar o grafo LangGraph
 - Disponibilizar as métricas finais do orçamento
 
-O Executor coordena a infraestrutura
-O raciocínio permanece nos agentes especializados
+O Executor coordena a infraestrutura.
+O raciocínio permanece nos agentes especializados.
 """
 
 from typing import Any, cast
@@ -62,11 +62,16 @@ from src.architectures.multi_agent.agents.tester import (
     create_tester_node,
 )
 
+# Adaptador do Investigator remoto via A2A
+from src.architectures.multi_agent.a2a.nodes import (
+    create_a2a_investigator_node,
+)
+
 
 def _find_budget_error(
     error: BaseException,
 ) -> BudgetExceededError | None:
-    """Procura uma exceção de orçamento na cadeia de erros"""
+    """Procura uma exceção de orçamento na cadeia de erros."""
 
     current = error
 
@@ -81,7 +86,7 @@ def _find_budget_error(
 
 
 class MultiAgentExecutor:
-    """Responsável por preparar e executar a arquitetura multiagente"""
+    """Responsável por preparar e executar a arquitetura multiagente."""
 
     def __init__(
         self,
@@ -92,6 +97,9 @@ class MultiAgentExecutor:
         recursion_limit: int = 50,
         *,
         tools: WorkspaceTools | None = None,
+        investigator_url: str | None = None,
+        workspace_id: str | None = None,
+        investigator_timeout_seconds: float = 120,
     ):
 
         if recursion_limit <= 0:
@@ -99,9 +107,49 @@ class MultiAgentExecutor:
                 "O limite de recursão deve ser positivo"
             )
 
+        # URL e workspace devem ser informados juntos
+        if (investigator_url is None) != (workspace_id is None):
+            raise ValueError(
+                "investigator_url e workspace_id devem ser fornecidos juntos"
+            )
+
+        # Valida a configuração do Investigator remoto
+        if investigator_url is not None:
+
+            if not investigator_url.strip():
+                raise ValueError(
+                    "O endereço do Investigator é obrigatório"
+                )
+
+            if not workspace_id or not workspace_id.strip():
+                raise ValueError(
+                    "O workspace_id é obrigatório"
+                )
+
+            if investigator_node is not None:
+                raise ValueError(
+                    "Não informe investigator_node quando "
+                    "utilizar o Investigator remoto"
+                )
+
+            investigator_url = investigator_url.strip().rstrip("/")
+            workspace_id = workspace_id.strip()
+
+        if investigator_timeout_seconds <= 0:
+            raise ValueError(
+                "O timeout do Investigator deve ser positivo"
+            )
+
         self.llm = llm
         self.tools = tools
         self.recursion_limit = recursion_limit
+
+        # Configurações de comunicação remota
+        self.investigator_url = investigator_url
+        self.workspace_id = workspace_id
+        self.investigator_timeout_seconds = (
+            investigator_timeout_seconds
+        )
 
         # Preserva os nós injetados para testes ou customizações
         self._investigator_node = investigator_node
@@ -109,16 +157,21 @@ class MultiAgentExecutor:
         self._tester_node = tester_node
 
         # Verifica se existem dependências suficientes
-        if tools is None and any(
-            node is None
-            for node in (
-                investigator_node,
-                implementer_node,
-                tester_node,
-            )
+        remote_investigator = investigator_url is not None
+
+        missing_investigator = (
+            investigator_node is None
+            and not remote_investigator
+        )
+
+        if tools is None and (
+            missing_investigator
+            or implementer_node is None
+            or tester_node is None
         ):
             raise ValueError(
-                "Forneça as ferramentas ou os três nós dos especialistas"
+                "Forneça as ferramentas ou os nós locais "
+                "necessários para os especialistas"
             )
 
         self.graph = None
@@ -133,7 +186,7 @@ class MultiAgentExecutor:
         track_attempts: bool = False,
         sync_tool_calls: bool = False,
     ) -> AgentNode:
-        """Adiciona contabilização ao resultado de um especialista"""
+        """Adiciona contabilização ao resultado de um especialista."""
 
         def instrumented_node(
             state: MultiAgentState,
@@ -177,7 +230,7 @@ class MultiAgentExecutor:
         case: IssueCase,
         budget: Budget,
     ) -> MultiAgentState:
-        """Executa o fluxo multiagente para resolver uma issue"""
+        """Executa o fluxo multiagente para resolver uma issue."""
 
         # Cria um controlador exclusivo para esta execução
         controller = BudgetController(budget)
@@ -210,20 +263,38 @@ class MultiAgentExecutor:
 
         # Cria o Investigador
         if investigator_node is None:
-            if budgeted_tools is None:
-                raise ValueError(
-                    "Ferramentas necessárias para criar o Investigador"
+
+            if self.investigator_url is not None:
+
+                # Cria o adaptador para o Investigator remoto
+                investigator_node = create_a2a_investigator_node(
+                    agent_url=self.investigator_url,
+                    workspace_id=self.workspace_id,
+                    controller=controller,
+                    timeout_seconds=(
+                        self.investigator_timeout_seconds
+                    ),
                 )
 
-            investigator_node = create_investigator_node(
-                llm=llm_for_nodes,
-                tools=budgeted_tools,
-            )
+            else:
 
-            investigator_uses_budgeted_tools = True
+                if budgeted_tools is None:
+                    raise ValueError(
+                        "Ferramentas necessárias para criar "
+                        "o Investigator local"
+                    )
+
+                # Mantém a execução local como padrão
+                investigator_node = create_investigator_node(
+                    llm=llm_for_nodes,
+                    tools=budgeted_tools,
+                )
+
+                investigator_uses_budgeted_tools = True
 
         # Cria o Implementador
         if implementer_node is None:
+
             if budgeted_tools is None:
                 raise ValueError(
                     "Ferramentas necessárias para criar o Implementador"
@@ -238,6 +309,7 @@ class MultiAgentExecutor:
 
         # Cria o Testador
         if tester_node is None:
+
             if budgeted_tools is None:
                 raise ValueError(
                     "Ferramentas necessárias para criar o Testador"
@@ -275,7 +347,7 @@ class MultiAgentExecutor:
         def safe_supervisor_node(
             state: MultiAgentState,
         ) -> dict[str, Any]:
-            """Trata o esgotamento de orçamento durante a decisão"""
+            """Trata o esgotamento de orçamento durante a decisão."""
 
             try:
                 return supervisor_node(state)

@@ -379,3 +379,74 @@ def test_resolver_identifies_token_budget_exceeded(monkeypatch):
     assert "max_tokens" in result.diagnosis
     assert result.metrics.input_tokens == 30000
     assert result.metrics.output_tokens == 10000
+
+
+
+def test_resolver_forwards_remote_investigator_configuration(monkeypatch):
+    """Verifica se o Resolver encaminha a configuração A2A."""
+
+    captured = {}
+
+    class FakeExecutor:
+
+        def __init__(
+            self,
+            llm,
+            tools,
+            recursion_limit,
+            investigator_url,
+            workspace_id,
+            investigator_timeout_seconds,
+        ):
+            captured["llm"] = llm
+            captured["tools"] = tools
+            captured["recursion_limit"] = recursion_limit
+            captured["investigator_url"] = investigator_url
+            captured["workspace_id"] = workspace_id
+            captured["timeout"] = investigator_timeout_seconds
+
+            self.budget_snapshot = None
+
+        def execute(self, case, budget):
+            return create_state()
+
+    monkeypatch.setattr(
+        resolver_module,
+        "MultiAgentExecutor",
+        FakeExecutor,
+    )
+
+    resolver = MultiAgentResolver(
+        llm=object(),
+        recursion_limit=35,
+        investigator_url="http://127.0.0.1:8101",
+        workspace_id="workspace-001",
+        investigator_timeout_seconds=45,
+    )
+
+    case = create_case()
+    tools = object()
+    budget = Budget()
+
+    resolver.resolve(case, tools, budget)
+
+    assert captured["llm"] is resolver.llm
+    assert captured["tools"] is tools
+    assert captured["recursion_limit"] == 35
+
+    assert captured["investigator_url"] == (
+        "http://127.0.0.1:8101"
+    )
+
+    assert captured["workspace_id"] == "workspace-001"
+    assert captured["timeout"] == 45
+
+
+def test_resolver_requires_url_and_workspace_together():
+
+    with pytest.raises(ValueError, match="informados juntos"):
+
+        MultiAgentResolver(
+            llm=object(),
+            investigator_url="http://127.0.0.1:8101",
+        )
