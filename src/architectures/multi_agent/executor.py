@@ -5,18 +5,20 @@ Executor da arquitetura multiagente
 Responsabilidades
 - Receber o modelo de linguagem
 - Receber as ferramentas do workspace
-- Instanciar os tres especialistas
+- Criar um controlador global por execução
+- Instanciar os três especialistas
 - Instanciar o Supervisor
+- Compartilhar os adaptadores de orçamento
 - Construir o grafo multiagente
 - Criar o estado inicial
 - Executar o grafo LangGraph
-- Devolver o estado final
+- Disponibilizar as métricas finais do orçamento
 
 O Executor coordena a infraestrutura
-O raciocinio permanece nos agentes especializados
+O raciocínio permanece nos agentes especializados
 """
 
-from typing import cast
+from typing import Any, cast
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
@@ -31,6 +33,17 @@ from src.architectures.multi_agent.state import (
 from src.architectures.multi_agent.graph import (
     AgentNode,
     build_multi_agent_graph,
+)
+
+from src.architectures.multi_agent.budget import (
+    BudgetController,
+    BudgetSnapshot,
+    BudgetExceededError,
+)
+
+from src.architectures.multi_agent.budget_adapters import (
+    BudgetedLLM,
+    BudgetedWorkspaceTools,
 )
 
 from src.architectures.multi_agent.supervisor import (
@@ -50,10 +63,25 @@ from src.architectures.multi_agent.agents.tester import (
 )
 
 
+def _find_budget_error(
+    error: BaseException,
+) -> BudgetExceededError | None:
+    """Procura uma exceção de orçamento na cadeia de erros"""
+
+    current = error
+
+    while current is not None:
+
+        if isinstance(current, BudgetExceededError):
+            return current
+
+        current = current.__cause__ or current.__context__
+
+    return None
+
+
 class MultiAgentExecutor:
-    """
-    Responsavel por preparar e executar a arquitetura multiagente
-    """
+    """Responsável por preparar e executar a arquitetura multiagente"""
 
     def __init__(
         self,
@@ -65,38 +93,23 @@ class MultiAgentExecutor:
         *,
         tools: WorkspaceTools | None = None,
     ):
-        # Valida o limite de recursao do grafo
-        if recursion_limit <= 0:
-            raise ValueError("O limite de recursao deve ser positivo")
 
-        # Armazena o limite de execucao
+        if recursion_limit <= 0:
+            raise ValueError(
+                "O limite de recursão deve ser positivo"
+            )
+
+        self.llm = llm
+        self.tools = tools
         self.recursion_limit = recursion_limit
 
-        # Verifica se as ferramentas foram fornecidas
-        if tools is not None:
+        # Preserva os nós injetados para testes ou customizações
+        self._investigator_node = investigator_node
+        self._implementer_node = implementer_node
+        self._tester_node = tester_node
 
-            # Cria o Investigador quando nao houver um no injetado
-            if investigator_node is None:
-                investigator_node = create_investigator_node(
-                    llm=llm,
-                    tools=tools,
-                )
-
-            # Cria o Implementador quando nao houver um no injetado
-            if implementer_node is None:
-                implementer_node = create_implementer_node(
-                    llm=llm,
-                    tools=tools,
-                )
-
-            # Cria o Testador quando nao houver um no injetado
-            if tester_node is None:
-                tester_node = create_tester_node(
-                    tools=tools,
-                )
-
-        # Verifica se todos os especialistas foram disponibilizados
-        if any(
+        # Verifica se existem dependências suficientes
+        if tools is None and any(
             node is None
             for node in (
                 investigator_node,
@@ -105,42 +118,229 @@ class MultiAgentExecutor:
             )
         ):
             raise ValueError(
-                "Forneca as ferramentas do workspace ou os tres nos dos especialistas"
+                "Forneça as ferramentas ou os três nós dos especialistas"
             )
 
-        # Cria o no do Supervisor utilizando o modelo recebido
-        supervisor_node = create_supervisor_node(llm)
+        self.graph = None
+        self.budget_controller: BudgetController | None = None
+        self.budget_snapshot: BudgetSnapshot | None = None
 
-        # Constrói o grafo com todos os agentes
-        self.graph = build_multi_agent_graph(
-            supervisor_node=supervisor_node,
-            investigator_node=investigator_node,
-            implementer_node=implementer_node,
-            tester_node=tester_node,
-        )
+    def _instrument_node(
+        self,
+        node: AgentNode,
+        controller: BudgetController,
+        *,
+        track_attempts: bool = False,
+        sync_tool_calls: bool = False,
+    ) -> AgentNode:
+        """Adiciona contabilização ao resultado de um especialista"""
+
+        def instrumented_node(
+            state: MultiAgentState,
+        ) -> dict[str, Any]:
+
+            updates = node(state)
+
+            if not isinstance(updates, dict):
+                raise TypeError(
+                    "O especialista deve retornar um dicionário"
+                )
+
+            updates = dict(updates)
+
+            # Registra as tentativas produzidas pelo Implementador
+            if track_attempts:
+
+                previous = state["attempts"]
+                current = updates.get("attempts", previous)
+
+                if current < previous:
+                    raise ValueError(
+                        "O número de tentativas não pode diminuir"
+                    )
+
+                for _ in range(current - previous):
+                    controller.record_attempt()
+
+            # Sincroniza o contador global de ferramentas
+            if sync_tool_calls:
+                updates["tool_calls_used"] = (
+                    controller.snapshot().tool_calls
+                )
+
+            return updates
+
+        return instrumented_node
 
     def execute(
         self,
         case: IssueCase,
         budget: Budget,
     ) -> MultiAgentState:
-        """
-        Executa o fluxo multiagente para resolver uma issue
-        """
+        """Executa o fluxo multiagente para resolver uma issue"""
 
-        # Cria o estado inicial da execucao
+        # Cria um controlador exclusivo para esta execução
+        controller = BudgetController(budget)
+
+        self.budget_controller = controller
+        self.budget_snapshot = None
+
+        # Cria os adaptadores compartilhados
+        budgeted_llm = BudgetedLLM(
+            self.llm,
+            controller,
+        )
+
+        llm_for_nodes = cast(BaseChatModel, budgeted_llm)
+
+        budgeted_tools = (
+            BudgetedWorkspaceTools(self.tools, controller)
+            if self.tools is not None
+            else None
+        )
+
+        # Recupera os nós injetados ou prepara os especialistas
+        investigator_node = self._investigator_node
+        implementer_node = self._implementer_node
+        tester_node = self._tester_node
+
+        investigator_uses_budgeted_tools = False
+        implementer_uses_budgeted_tools = False
+        tester_uses_budgeted_tools = False
+
+        # Cria o Investigador
+        if investigator_node is None:
+            if budgeted_tools is None:
+                raise ValueError(
+                    "Ferramentas necessárias para criar o Investigador"
+                )
+
+            investigator_node = create_investigator_node(
+                llm=llm_for_nodes,
+                tools=budgeted_tools,
+            )
+
+            investigator_uses_budgeted_tools = True
+
+        # Cria o Implementador
+        if implementer_node is None:
+            if budgeted_tools is None:
+                raise ValueError(
+                    "Ferramentas necessárias para criar o Implementador"
+                )
+
+            implementer_node = create_implementer_node(
+                llm=llm_for_nodes,
+                tools=budgeted_tools,
+            )
+
+            implementer_uses_budgeted_tools = True
+
+        # Cria o Testador
+        if tester_node is None:
+            if budgeted_tools is None:
+                raise ValueError(
+                    "Ferramentas necessárias para criar o Testador"
+                )
+
+            tester_node = create_tester_node(
+                tools=budgeted_tools,
+            )
+
+            tester_uses_budgeted_tools = True
+
+        # Instrumenta os especialistas
+        investigator_node = self._instrument_node(
+            investigator_node,
+            controller,
+            sync_tool_calls=investigator_uses_budgeted_tools,
+        )
+
+        implementer_node = self._instrument_node(
+            implementer_node,
+            controller,
+            track_attempts=True,
+            sync_tool_calls=implementer_uses_budgeted_tools,
+        )
+
+        tester_node = self._instrument_node(
+            tester_node,
+            controller,
+            sync_tool_calls=tester_uses_budgeted_tools,
+        )
+
+        # Cria o Supervisor utilizando o mesmo modelo adaptado
+        supervisor_node = create_supervisor_node(llm_for_nodes)
+
+        def safe_supervisor_node(
+            state: MultiAgentState,
+        ) -> dict[str, Any]:
+            """Trata o esgotamento de orçamento durante a decisão"""
+
+            try:
+                return supervisor_node(state)
+
+            except Exception as exc:
+
+                budget_error = _find_budget_error(exc)
+
+                if budget_error is None:
+                    raise
+
+                return {
+                    "next_agent": "finish",
+                    "supervisor_reasoning": (
+                        f"Orçamento esgotado: {budget_error.reason}"
+                    ),
+                    "agent_instruction": (
+                        "Encerrar a execução e documentar "
+                        "as evidências disponíveis"
+                    ),
+                }
+
+        # Constrói um grafo exclusivo para esta execução
+        self.graph = build_multi_agent_graph(
+            supervisor_node=safe_supervisor_node,
+            investigator_node=investigator_node,
+            implementer_node=implementer_node,
+            tester_node=tester_node,
+        )
+
+        # Cria o estado inicial
         initial_state = create_initial_state(
             case=case,
             budget=budget,
         )
 
-        # Executa o grafo com protecao contra ciclos excessivos
-        final_state = self.graph.invoke(
-            initial_state,
-            config={
-                "recursion_limit": self.recursion_limit,
-            },
-        )
+        try:
 
-        # Devolve o estado final no formato compartilhado
+            # Executa o grafo com proteção contra ciclos excessivos
+            final_state = self.graph.invoke(
+                initial_state,
+                config={
+                    "recursion_limit": self.recursion_limit,
+                },
+            )
+
+        finally:
+
+            # Preserva as métricas mesmo quando a execução falhar
+            self.budget_snapshot = controller.snapshot()
+
+        # Converte o estado retornado em dicionário
+        final_state = dict(final_state)
+
+        # Sincroniza as tentativas contabilizadas
+        final_state["attempts"] = self.budget_snapshot.attempts
+
+        # Sincroniza as chamadas quando os adaptadores foram utilizados
+        if any((
+            investigator_uses_budgeted_tools,
+            implementer_uses_budgeted_tools,
+            tester_uses_budgeted_tools,
+        )):
+            final_state["tool_calls_used"] = (
+                self.budget_snapshot.tool_calls
+            )
+
         return cast(MultiAgentState, final_state)

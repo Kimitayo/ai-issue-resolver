@@ -190,16 +190,13 @@ class BudgetController:
             return self._tool_calls
 
 
+
     def record_attempt(self) -> int:
         """
-        Registra uma nova tentativa de implementação.
-
-        Diferentemente dos demais limites, atingir o máximo de
-        tentativas não impede o teste do último patch produzido.
+        Registra uma tentativa de implementação já iniciada
         """
 
         with self._lock:
-            self._raise_if_exhausted()
 
             if self._attempts >= self.budget.max_attempts:
                 raise AttemptLimitExceededError(
@@ -209,6 +206,7 @@ class BudgetController:
             self._attempts += 1
 
             return self._attempts
+
 
     def record_llm_usage(
         self,
