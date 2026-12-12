@@ -100,3 +100,8 @@ def test_generation_reports_are_persisted(tmp_path):
     for r in (gen_report('c1'), gen_report('c9', 'invalid_case')):
         store.record_generation(r.case_id, r.model_dump_json())
     assert [r.case_id for r in load_generation_reports(store)] == ['c1', 'c9']
+
+
+def test_architecture_that_did_not_run_has_no_stage_row():
+    names = [s.stage for s in stage_costs([gen_report('c1')], [run('c1', 'multi_agent')], MODEL)]
+    assert 'resolução: multi_agent' in names and 'resolução: workflow' not in names

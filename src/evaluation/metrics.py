@@ -131,8 +131,9 @@ def stage_costs(generations: list[GenerationReport], runs: list[Run], model: str
     stages = [_stage(name, ms, model) for name, ms in (other_stages or {}).items()]
     stages.append(_stage('geração de rubricas', [g.metrics for g in generations], model))
     for arch in ARCHITECTURES:
-        stages.append(_stage(f'resolução: {arch}',
-                             [r.resolution.metrics for r in runs if r.resolution.architecture == arch], model))
+        mine = [r.resolution.metrics for r in runs if r.resolution.architecture == arch]
+        if mine:  # arquitetura que não rodou fica fora, em vez de aparecer com custo 0
+            stages.append(_stage(f'resolução: {arch}', mine, model))
     stages.append(_stage('avaliação', [r.evaluation.metrics for r in runs], model))
     every = list(stages)
     stages.append(StageCost(
