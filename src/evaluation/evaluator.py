@@ -11,13 +11,16 @@ apply_patch -> testes privados -> suíte pública da baseline -> critérios -> n
 generate delega para generator.generate_rubrics; o relatório da geração (tentativas,
 motivos, baseline, métricas) fica em last_generation, e caso inválido levanta InvalidCaseError.
 
-Sem juiz LLM por enquanto: critério 'judge' opcional recebe 0 com evidência explícita.
+Juiz (opcional, injetado): só roda depois que o patch aplicou; sem juiz, critério 'judge'
+opcional recebe 0 com evidência explícita e obrigatório torna a avaliação inválida.
 """
 import time
 
+from collections.abc import Callable
+
 from src.common.contracts import EvaluationTools
 from src.common.schemas import (CriterionResult, EvaluationResult, IssueCase, Metrics,
-                                ResolutionResult, RubricSet)
+                                ResolutionResult, Rubric, RubricSet)
 from src.evaluation.generator import (DEFAULT_MAX_ATTEMPTS, GenerationReport, Proposer,
                                       generate_rubrics)
 from src.evaluation.report import parse_report
@@ -82,11 +85,15 @@ def security_violations(patch: str) -> list[str]:
     return problems
 
 
+Judge = Callable[[IssueCase, Rubric, ResolutionResult], CriterionResult]
+
+
 class IssueEvaluator:
     def __init__(self, store: ArtifactStore, proposer: Proposer | None = None,
-                 max_generation_attempts: int = DEFAULT_MAX_ATTEMPTS):
+                 max_generation_attempts: int = DEFAULT_MAX_ATTEMPTS, judge: Judge | None = None):
         self.store = store
         self.proposer = proposer
+        self.judge = judge
         self.max_generation_attempts = max_generation_attempts
         self.last_generation: GenerationReport | None = None
 
@@ -101,15 +108,21 @@ class IssueEvaluator:
                  tools: EvaluationTools) -> EvaluationResult:
         start = time.perf_counter()
         calls = [0]
+        meter = getattr(self.judge, 'meter', None)  # juiz com LLM mede tokens
+        before = meter.snapshot() if meter else None
 
         def finish(status, criteria, repro=False, regress=False, security=False):
+            tokens = (0, 0)  # sem juiz não há chamada de LLM: zero é medido, não suposto
+            if meter:
+                now = meter.snapshot()
+                tokens = (now[0] - before[0], now[1] - before[1])
             return EvaluationResult(
                 case_id=case.case_id, architecture=result.architecture, rubric_id=rubrics.rubric_id,
                 criteria=criteria, status=status,
                 score=weighted_score(rubrics, criteria) if status != 'invalid_evaluation' else 0,
                 reproduction_passed=repro, no_new_regressions=regress, security_passed=security,
-                # avaliador ainda não chama LLM: zero tokens é medido, não suposto
-                metrics=Metrics(input_tokens=0, output_tokens=0, cost_usd=0.0,
+                # custo em USD é calculado na consolidação (metrics.with_cost), igual para todos
+                metrics=Metrics(input_tokens=tokens[0], output_tokens=tokens[1],
                                 latency_seconds=time.perf_counter() - start, tool_calls=calls[0]))
 
         def all_zero(reason):
@@ -128,7 +141,7 @@ class IssueEvaluator:
             applied = tools.apply_patch(result.patch)
             if not applied.ok:
                 raise _Failed(f'Patch não aplicável: {applied.error or applied.output}'[:500])
-            criteria, repro, regress = self._run_tests(frozen, tools, calls)
+            criteria, repro, regress = self._run_tests(case, result, frozen, tools, calls)
             return finish(decide_status(rubrics, criteria, reproduction_passed=repro,
                                         no_new_regressions=regress, security_passed=security),
                           criteria, repro, regress, security)
@@ -145,12 +158,12 @@ class IssueEvaluator:
         frozen = self.store.load(case.case_id)
         if frozen.rubrics != rubrics:
             raise _Invalid('Rubrica recebida difere da congelada')
-        if any(c.mandatory and c.verification == 'judge' for c in rubrics.criteria):
+        if self.judge is None and any(c.mandatory and c.verification == 'judge' for c in rubrics.criteria):
             raise _Invalid('Critério obrigatório de juiz sem juiz configurado')
         return frozen
 
-    def _run_tests(self, frozen: FrozenCase, tools: EvaluationTools,
-                   calls: list[int]) -> tuple[tuple[CriterionResult, ...], bool, bool]:
+    def _run_tests(self, case: IssueCase, result: ResolutionResult, frozen: FrozenCase,
+                   tools: EvaluationTools, calls: list[int]) -> tuple[tuple[CriterionResult, ...], bool, bool]:
         calls[0] += 1
         private = tools.run_private_tests(frozen.bundle)
         if private.exit_code is None:
@@ -174,7 +187,8 @@ class IssueEvaluator:
         criteria = []
         for c in frozen.rubrics.criteria:
             if c.verification == 'judge':
-                criteria.append(CriterionResult(criterion_id=c.criterion_id, score=0, evidence=NO_JUDGE))
+                criteria.append(self.judge(case, c, result) if self.judge else
+                                CriterionResult(criterion_id=c.criterion_id, score=0, evidence=NO_JUDGE))
                 continue
             nodes = manifest.criterion_tests[c.criterion_id]
             passed = [n for n in nodes if results[n][0] == 'PASSED']

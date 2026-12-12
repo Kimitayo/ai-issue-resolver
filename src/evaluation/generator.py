@@ -53,8 +53,9 @@ class InvalidCaseError(Exception):
         self.report = report
 
 
-class _Rejected(Exception):
+class ProposalRejected(Exception):
     """Proposta inválida; a mensagem vira feedback para a próxima tentativa."""
+
 
 
 def check_on_original(proposal: Proposal, output: str) -> None:
@@ -63,16 +64,16 @@ def check_on_original(proposal: Proposal, output: str) -> None:
         status, message = report.get(node_id, ('MISSING', ''))
         if status == 'MISSING':
             file_status = report.get(node_id.split('::', 1)[0], ('', ''))[0]
-            raise _Rejected(f'{node_id}: não rodou no original'
+            raise ProposalRejected(f'{node_id}: não rodou no original'
                             + (' (erro de coleta/import)' if file_status == 'ERROR' else ''))
         expected = proposal.reproduction_tests.get(node_id)
         if expected is not None:
             if status != 'FAILED':
-                raise _Rejected(f'{node_id}: deveria falhar no original, mas deu {status}')
+                raise ProposalRejected(f'{node_id}: deveria falhar no original, mas deu {status}')
             if expected not in message:
-                raise _Rejected(f'{node_id}: falhou por outro motivo ({message!r}); esperado {expected!r}')
+                raise ProposalRejected(f'{node_id}: falhou por outro motivo ({message!r}); esperado {expected!r}')
         elif status != 'PASSED':
-            raise _Rejected(f'{node_id}: teste de preservação deu {status} no original ({message})')
+            raise ProposalRejected(f'{node_id}: teste de preservação deu {status} no original ({message})')
 
 
 def public_baseline(tools: EvaluationTools) -> tuple[tuple[str, ...], int]:
@@ -80,7 +81,7 @@ def public_baseline(tools: EvaluationTools) -> tuple[tuple[str, ...], int]:
     for _ in range(BASELINE_RUNS):
         result = tools.run_tests()
         if result.exit_code is None:
-            raise _Rejected(f'Suíte pública não rodou: {result.error}')
+            raise ProposalRejected(f'Suíte pública não rodou: {result.error}')
         runs.append({n for n, (s, _) in parse_report(result.output).items() if s == 'PASSED'})
     return tuple(sorted(set.intersection(*runs))), BASELINE_RUNS
 
@@ -89,12 +90,19 @@ def generate_rubrics(case: IssueCase, tools: EvaluationTools, store: ArtifactSto
                      proposer: Proposer, max_attempts: int = DEFAULT_MAX_ATTEMPTS
                      ) -> tuple[RubricSet, GenerationReport]:
     start, calls, failures = time.perf_counter(), 0, []
+    meter = getattr(proposer, 'meter', None)  # proposer com LLM mede tokens; o fixo não
+    before = meter.snapshot() if meter else None
 
     def report(status, attempts, baseline=()):
-        # tokens do proposer entram quando houver LLM; até lá, não medidos
+        tokens, own_calls = (None, None), 0
+        if meter:
+            now = meter.snapshot()
+            tokens, own_calls = (now[0] - before[0], now[1] - before[1]), now[2] - before[2]
         return GenerationReport(case_id=case.case_id, status=status, attempts=attempts,
                                 failures=tuple(failures), public_baseline=baseline,
-                                metrics=Metrics(latency_seconds=time.perf_counter() - start, tool_calls=calls))
+                                metrics=Metrics(input_tokens=tokens[0], output_tokens=tokens[1],
+                                                latency_seconds=time.perf_counter() - start,
+                                                tool_calls=calls + own_calls))
 
     try:  # uma geração por caso: se já congelado, reutiliza
         return store.load(case.case_id).rubrics, report('reused', 0)
@@ -103,7 +111,7 @@ def generate_rubrics(case: IssueCase, tools: EvaluationTools, store: ArtifactSto
 
     try:
         baseline, calls = public_baseline(tools)
-    except _Rejected as exc:
+    except ProposalRejected as exc:
         failures.append(str(exc))
         raise InvalidCaseError(_recorded(store, report('invalid_case', 0))) from None
 
@@ -124,9 +132,9 @@ def generate_rubrics(case: IssueCase, tools: EvaluationTools, store: ArtifactSto
             calls += 1
             run = tools.run_private_tests(bundle)
             if run.exit_code is None:
-                raise _Rejected(f'Testes privados não rodaram: {run.error}')
+                raise ProposalRejected(f'Testes privados não rodaram: {run.error}')
             check_on_original(proposal, run.output)
-        except (ValidationError, IntegrityError, _Rejected) as exc:
+        except (ValidationError, IntegrityError, ProposalRejected) as exc:
             feedback = f'Tentativa {attempt} rejeitada: {exc}'
             failures.append(feedback)
             continue

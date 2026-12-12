@@ -9,6 +9,9 @@ Implementa `Evaluator` (`src/common/contracts.py`) em `IssueEvaluator`.
 | `evaluator.py` | `evaluate`: confere integridade, segurança do diff, aplica o patch num workspace novo, roda testes privados e a baseline pública. |
 | `scoring.py` | Nota = soma(peso × score); `passed` só com os três gates e score 1 em todo critério obrigatório. |
 | `report.py` | Lê o resumo do `pytest -rA` devolvido pelo executor. |
+| `agents.py` | `GeminiProposer` (laço ReAct com ferramentas só de leitura + saída estruturada) e `GeminiJudge`; `LLMMeter` soma tokens. |
+| `metrics.py` | Custo pela tabela de preços datada, taxa de acerto, resumo por arquitetura, custo por etapa e tabelas em markdown. |
+| `demo.py` | `python -m src.evaluation.demo`: gera com o Gemini e avalia três patches de exemplo. |
 
 ## Regras
 
@@ -16,11 +19,11 @@ Implementa `Evaluator` (`src/common/contracts.py`) em `IssueEvaluator`.
 - **Baseline pública:** testes públicos que passam em duas execuções no original; instáveis ficam de fora.
 - **`failed`:** problema do patch (ausente, não aplica, quebra teste, altera teste existente, `conftest.py`, config do pytest ou `.github/`). Teste **novo** é permitido.
 - **`invalid_evaluation`:** problema do avaliador (hash, caso ou rubrica divergente, executor sem saída, critério `judge` obrigatório sem juiz). O motivo vai na `evidence` de cada critério.
-- **Sem juiz LLM ainda:** critério `judge` opcional recebe 0 com evidência explícita.
+- **Juiz (`GeminiJudge`):** só para critérios `judge`, depois que o patch aplicou, sem saber a arquitetura; nota 0/0,5/1 e 0 se não citar evidência. Sem juiz: critério opcional recebe 0 com evidência explícita.
 
 ## Contrato combinado com o executor (integrante 2)
 
-`run_tests` e `run_private_tests` devolvem em `output` o texto do `pytest -rA` (linhas `PASSED arquivo::teste`, `FAILED arquivo::teste - Erro: msg`, `ERROR arquivo`) e `exit_code` não nulo quando o pytest rodou. Testes privados rodam fora da área editável, com o código do workspace no `PYTHONPATH`.
+`run_tests` e `run_private_tests` devolvem em `output` o texto do `pytest -rA` (linhas `PASSED arquivo::teste`, `FAILED arquivo::teste - Erro: msg`, `ERROR arquivo`) e `exit_code` não nulo quando o pytest rodou. Rodar com `COLUMNS` largo (ex.: 10000): o pytest corta a linha do resumo na largura do terminal e o motivo da falha some (`ZeroDivisionErr...`). Testes privados rodam fora da área editável, com o código do workspace no `PYTHONPATH`.
 
 ## Rodar
 
@@ -32,4 +35,4 @@ python -m pytest tests/evaluation -v
 
 ## Pendente
 
-Proposer com LLM (agente que lê issue e código), juiz LLM, tokens e custo da geração e do juiz, consolidação das métricas das três arquiteturas.
+Integração com o executor real (integrante 2) e com as resoluções reais das três arquiteturas.
