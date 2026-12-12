@@ -103,6 +103,17 @@ class ArtifactStore:
             os.chmod(path, 0o400)
         return manifest
 
+    def record_generation(self, case_id: str, report_json: str) -> None:
+        """Relatório da geração (tentativas, motivos). Privado: os motivos citam nomes de testes."""
+        self._dir(case_id)
+        reports = self.root / '_generations'
+        reports.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (reports / f'{case_id}.json').write_text(report_json, encoding='utf-8')
+
+    def generation_reports(self) -> list[str]:
+        reports = self.root / '_generations'
+        return [p.read_text('utf-8') for p in sorted(reports.glob('*.json'))] if reports.exists() else []
+
     def load(self, case_id: str) -> FrozenCase:
         case_dir = self._dir(case_id)
         try:

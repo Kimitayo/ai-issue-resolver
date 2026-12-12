@@ -105,7 +105,7 @@ def generate_rubrics(case: IssueCase, tools: EvaluationTools, store: ArtifactSto
         baseline, calls = public_baseline(tools)
     except _Rejected as exc:
         failures.append(str(exc))
-        raise InvalidCaseError(report('invalid_case', 0)) from None
+        raise InvalidCaseError(_recorded(store, report('invalid_case', 0))) from None
 
     feedback = None
     for attempt in range(1, max_attempts + 1):
@@ -114,7 +114,7 @@ def generate_rubrics(case: IssueCase, tools: EvaluationTools, store: ArtifactSto
             calls += 1
             if tools.git_diff().output.strip():
                 failures.append('Gerador editou o workspace de avaliação')
-                raise InvalidCaseError(report('invalid_case', attempt, baseline))
+                raise InvalidCaseError(_recorded(store, report('invalid_case', attempt, baseline)))
             bundle = PrivateTestBundle(case_id=case.case_id, files=proposal.tests)
             rubrics = RubricSet(case_id=case.case_id, rubric_id=f'rubric-{case.case_id}',
                                 criteria=proposal.criteria, private_test_bundle_id=f'tests-{case.case_id}',
@@ -131,5 +131,14 @@ def generate_rubrics(case: IssueCase, tools: EvaluationTools, store: ArtifactSto
             failures.append(feedback)
             continue
         store.freeze(rubrics, bundle, proposal.criterion_tests, reproduction, public_baseline=baseline)
-        return rubrics, report('frozen', attempt, baseline)
-    raise InvalidCaseError(report('invalid_case', max_attempts, baseline))
+        return rubrics, _recorded(store, report('frozen', attempt, baseline))
+    raise InvalidCaseError(_recorded(store, report('invalid_case', max_attempts, baseline)))
+
+
+def _recorded(store: ArtifactStore, report: GenerationReport) -> GenerationReport:
+    store.record_generation(report.case_id, report.model_dump_json(indent=2))
+    return report
+
+
+def load_generation_reports(store: ArtifactStore) -> list[GenerationReport]:
+    return [GenerationReport.model_validate_json(raw) for raw in store.generation_reports()]

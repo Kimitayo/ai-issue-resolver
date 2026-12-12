@@ -138,3 +138,14 @@ def test_generated_rubrics_judge_good_and_bad_patches(tmp_path):
                                   status='candidate', metrics=Metrics(latency_seconds=1, tool_calls=1))
         statuses[arch] = evaluator.evaluate(CASE, rubrics, result, FakeEvaluationTools(tmp_path / arch)).status
     assert statuses == {'workflow': 'passed', 'single_agent': 'failed'}
+
+
+def test_generation_outcome_is_recorded_for_the_report(env):
+    from src.evaluation.generator import load_generation_reports
+    generate(env, GOOD)
+    store, tools = env
+    with pytest.raises(InvalidCaseError):
+        IssueEvaluator(store, FixedProposer(variant(reproduction_tests={EMPTY: 'TypeError'})),
+                       max_generation_attempts=1).generate(CASE.model_copy(update={'case_id': 'demo-2'}), tools)
+    assert [(r.case_id, r.status) for r in load_generation_reports(store)] == [('demo-1', 'frozen'),
+                                                                                ('demo-2', 'invalid_case')]
