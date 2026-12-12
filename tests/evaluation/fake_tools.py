@@ -42,7 +42,8 @@ class FakeEvaluationTools:
         return target if target.is_relative_to(self.root.resolve()) else None
 
     def _pytest(self, cwd: Path, args: list[str]) -> ToolResult:
-        env = {**os.environ, 'PYTHONPATH': str(self.root), 'PYTHONDONTWRITEBYTECODE': '1'}
+        # COLUMNS largo: o pytest corta a linha do resumo na largura do terminal e some o motivo
+        env = {**os.environ, 'PYTHONPATH': str(self.root), 'PYTHONDONTWRITEBYTECODE': '1', 'COLUMNS': '10000'}
         try:
             proc = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-rA', '-p', 'no:cacheprovider', *args],
                                   cwd=cwd, env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)

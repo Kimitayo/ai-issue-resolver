@@ -71,3 +71,13 @@ def test_workspaces_are_independent(tmp_path):
 
 def test_read_rejects_traversal(tools):
     assert not tools.read_file('../secret').ok
+
+
+def test_summary_line_is_not_truncated_for_long_test_names(tools):
+    bundle = PrivateTestBundle(case_id='demo-1', files=(PrivateTestFile(
+        path='tests_private/test_issue.py',
+        content='from average import average\n\n'
+                'def test_average_of_an_empty_list_returns_none_instead_of_raising():\n'
+                '    assert average([]) is None\n'),))
+    out = tools.run_private_tests(bundle).output
+    assert 'raising - ZeroDivisionError: division by zero' in out
