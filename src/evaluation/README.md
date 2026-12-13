@@ -17,7 +17,7 @@ Implementa `Evaluator` (`src/common/contracts.py`) em `IssueEvaluator`.
 
 - **Reprodução válida:** o teste falha no original (FAILED, não erro de coleta) com a falha esperada na mensagem. Os demais testes mapeados passam no original.
 - **Baseline pública:** testes públicos que passam em duas execuções no original; instáveis ficam de fora.
-- **`failed`:** problema do patch (ausente, não aplica, quebra teste, altera teste existente, `conftest.py`, config do pytest ou `.github/`). Teste **novo** é permitido.
+- **`failed`:** problema do patch (ausente, não aplica, quebra teste, altera ou apaga teste existente, `conftest.py`, config do pytest ou `.github/`). Teste **novo** é permitido, inclusive acrescentado a um arquivo de teste existente.
 - **`invalid_evaluation`:** problema do avaliador (hash, caso ou rubrica divergente, executor sem saída, critério `judge` obrigatório sem juiz). O motivo vai na `evidence` de cada critério.
 - **Juiz (`GeminiJudge`):** só para critérios `judge`, depois que o patch aplicou, sem saber a arquitetura; nota 0/0,5/1 e 0 se não citar evidência. Sem juiz: critério opcional recebe 0 com evidência explícita.
 

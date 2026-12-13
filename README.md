@@ -87,48 +87,69 @@ Cada patch candidato é reaplicado em um workspace Docker limpo e independente (
 - **Gates obrigatórios (não compensáveis por nota alta):** o status só é `passed` se **todos** forem verdadeiros simultaneamente:
   1. `reproduction_passed`: todos os testes privados de reprodução passaram após o patch;
   2. `no_new_regressions`: todos os testes privados de preservação e a baseline pública continuam passando;
-  3. `security_passed`: o diff não escapa do repositório, não altera testes existentes nem arquivos de harness (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, `noxfile.py`, `.github/`);
+  3. `security_passed`: o diff não escapa do repositório, não altera nem apaga testes existentes (acrescentar testes novos, inclusive em arquivo de teste existente, é permitido, como num PR real) nem arquivos de harness (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, `noxfile.py`, `.github/`);
   4. nota `1.0` em todos os critérios marcados como obrigatórios (`mandatory=True`).
 - **Juiz LLM cego (`GeminiJudge`):** só roda para critérios `verification="judge"` depois que o patch aplicou, sem receber o nome da arquitetura, limitado a peso máximo 30, sem poder de aprovar sozinho, e recebe `0` se não citar evidência concreta do diff/diagnóstico.
 - **Contabilização honesta (`src/evaluation/metrics.py`):** falhas, timeouts e `budget_exceeded` entram no denominador da taxa de acerto; métricas ausentes ficam como `null` (nunca `0`); custos são calculados pela tabela de preços datada e separados por etapa (seleção, geração de rubricas, resolução por arquitetura e avaliação), além do total ponta a ponta.
 
-### Resultados experimentais (`psf/requests#7661`, seed `42`, Docker `--network none`)
+### Resultados experimentais (3 issues reais de `psf/requests`, Docker `--network none`)
 
-Execução realizada via `python -m src.experiment --out results/calibrated-200k --max-tokens 200000 --max-seconds 600` sobre o caso congelado `psf-requests-issue-7661` (`commit 6e83187b8feb273ed4c6cdab5efd8d54901dfab3`, Python `3.12`), com suíte pública hermética no Docker sem rede (594 testes estáveis passando offline; desmarcados apenas os 4 testes `TestTimeout` que tentam conectar em `10.255.255.1`) e orçamento comum calibrado para repositório real (`Budget(max_attempts=3, max_tool_calls=30, max_seconds=600, max_tokens=200000)`).
+Casos, todos no mesmo commit congelado (`v2.34.2`, `6e83187b8feb273ed4c6cdab5efd8d54901dfab3`), escolhidos para cobrir módulos e tipos de bug diferentes:
+
+| Caso | Bug | Módulo provável | Como entrou |
+|---|---|---|---|
+| `#7661` | `HTTPDigestAuth` trata cabeçalho com a palavra "digest" como desafio Digest e quebra com `KeyError` | `auth.py` (12 mil caracteres) | sorteado pela seleção (seed `42`) |
+| `#7652` | regressão da 2.34: `files=` com `NamedTemporaryFile` gera `TypeError` no multipart | `models.py` (42 mil) | escolhido manualmente entre as 7 elegíveis da mesma seleção |
+| `#7659` | `Content-Length` conta elementos, não bytes, em `memoryview` tipada | `utils.py` (36 mil) | escolhido manualmente entre as 7 elegíveis da mesma seleção |
+
+Orçamento comum por execução: `Budget(max_attempts=3, max_tool_calls=30, max_seconds=600, max_tokens=200000)`. As três arquiteturas e o gerador usam o mesmo limite de leitura (`MAX_FILE_CHARS = 50.000`, `MAX_OBSERVATION_CHARS = 6.000` em `src/common/config.py`). Comando: `python -m src.experiment --out results/three-cases --case fixtures/cases/psf-requests-issue-7652.json --case fixtures/cases/psf-requests-issue-7659.json`, com um processo por caso em paralelo (`--only`) e reavaliação final por `python -m src.experiment.reevaluate` (ver ressalvas).
 
 Modelo: `gemini-3.8-flash`. Preço: US$ 0.75 / 3.75 por milhão de tokens de entrada / saída, consultado em 2026-12-12 (https://ai.google.dev/gemini-api/docs/pricing).
 
 | Arquitetura | Acerto | Aprovados/submetidos | Avaliação inválida | Orçamento estourado | Tokens entrada | Tokens saída | Latência (s) | Custo médio | Custo por acerto | Tentativas | Chamadas de ferramenta |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| workflow | 100% | 1/1 | 0 | 0 | 16598.00 | 54159.00 | 482.93 | US$ 0.215545 | US$ 0.215545 | 1.00 | 10.00 |
-| single_agent | 0% | 0/1 | 0 | 1 | 190661.00 | 15435.00 | 455.04 | US$ 0.200877 | — | 0.00 | 24.00 |
-| multi_agent | 0% | 0/1 | 0 | 1 | 152712.00 | 93150.00 | 517.53 | US$ 0.463846 | — | 1.00 | 19.00 |
+| workflow | 67% | 2/3 | 0 | 0 | 33461.67 | 17987.33 | 234.30 | US$ 0.092549 | US$ 0.138823 | 0.67 | 10.33 |
+| single_agent | 0% | 0/3 | 0 | 3 | 212139.00 | 5830.33 | 169.33 | US$ 0.180968 | — | 0.00 | 12.00 |
+| multi_agent | 33% | 1/3 | 0 | 2 | 137587.00 | 77205.33 | 444.07 | US$ 0.392710 | US$ 1.178131 | 1.33 | 20.00 |
 
 | Caso | workflow | single_agent | multi_agent |
 |---|---|---|---|
-| psf-requests-issue-7661 | passed (100) | failed (0) | failed (0) |
+| psf-requests-issue-7652 | passed (100) | failed (0) | failed (0) |
+| psf-requests-issue-7659 | passed (100) | failed (0) | passed (100) |
+| psf-requests-issue-7661 | failed (0) | failed (0) | failed (0) |
 
 | Etapa | Chamadas ao modelo | Tokens entrada | Tokens saída | Latência (s) | Custo |
 |---|---|---|---|---|---|
 | seleção de issue | 10 | 13602 | 7378 | 493.63 | US$ 0.037869 |
-| geração de rubricas | — | 104847 | 5571 | 223.82 | US$ 0.099527 |
-| resolução: workflow | — | 16598 | 54159 | 482.93 | US$ 0.215545 |
-| resolução: single_agent | — | 190661 | 15435 | 455.04 | US$ 0.200877 |
-| resolução: multi_agent | — | 152712 | 93150 | 517.53 | US$ 0.463846 |
-| avaliação | — | 1809 | 461 | 83.85 | US$ 0.003086 |
-| total ponta a ponta | — | 480229 | 176154 | 2256.80 | US$ 1.020749 |
+| geração de rubricas | — | 902748 | 25528 | 741.60 | US$ 0.772791 |
+| resolução: workflow | — | 100385 | 53962 | 702.91 | US$ 0.277646 |
+| resolução: single_agent | — | 636417 | 17491 | 507.98 | US$ 0.542904 |
+| resolução: multi_agent | — | 412761 | 231616 | 1332.22 | US$ 1.178131 |
+| avaliação | — | 7963 | 1501 | 257.08 | US$ 0.011601 |
+| total ponta a ponta | — | 2073876 | 337476 | 4035.40 | US$ 2.820942 |
+
+A linha "avaliação" é a da reavaliação final; a linha "geração de rubricas" soma os três casos (a de `#7661` foi gerada na rodada anterior e reaproveitada, mesma prova).
 
 #### Análise dos resultados e escolha arquitetural
 
-- **Pipeline ponta a ponta validado com 0 avaliações inválidas:** a seleção congelou `psf/requests#7661`, a geração de rubricas validou e congelou 4 critérios (reprodução de substring `"digest"`, campos `realm`/`nonce` ausentes, preservação de Digest válido e diagnóstico qualitativo via juiz cego) e a avaliação independente custou apenas **US$ 0,003086** (83,85 s incluindo todos os testes privados e os 594 testes públicos no Docker).
-- **Arquitetura recomendada pelos resultados — `workflow` (nota `100/100`, US$ `0,216` por acerto):** o pipeline fixo em fases (estilo *Agentless*) resolveu a issue de primeira (`1` tentativa, `10` chamadas de ferramenta, `70.757` tokens totais) com um patch mínimo em `src/requests/auth.py` que passou em todos os testes privados, nos 594 testes públicos da baseline sem regressão, nos checks de segurança e recebeu nota `1.0` do juiz cego.
-- **`single_agent` (0%, `budget_exceeded`, US$ `0,201`):** no loop exploratório livre, acumulou `190.661` tokens de entrada em `24` chamadas de ferramenta sem chegar a submeter uma edição (`attempts = 0`), ilustrando o custo de acúmulo de contexto sem fases estruturadas.
-- **`multi_agent` (0%, `budget_exceeded`, US$ `0,464`):** o Investigador diagnosticou a causa raiz com confiança `1.00`, mas o overhead de coordenação entre múltiplos agentes (Supervisor, Investigador, Implementador e Testador) consumiu `245.862` tokens (`2,15×` o custo do `workflow`) e esgotou o orçamento ao tentar aplicar a edição em `src/requests/auth.py`.
-- **Nota sobre a rodada diagnóstica inicial (`40.000` tokens):** com o orçamento padrão herdado da fixture pequena (`DEFAULT_BUDGET`, 40k tokens) e sem filtro hermético para os 4 testes dependentes de rede externa, todas as três arquiteturas terminaram em `budget_exceeded` (custo ponta a ponta US$ `0,586`). O contraste entre as duas rodadas motivou o filtro hermético de testes offline no sandbox e a calibração do orçamento para repositórios reais.
+- **`workflow` é a arquitetura sustentada pelos resultados:** resolveu 2 de 3 casos com o menor custo (US$ 0,09 por caso, US$ 0,14 por acerto) e o menor consumo de tokens, sem estourar orçamento. O fluxo fixo em fases (estilo *Agentless*) lê o que precisa, propõe um patch e testa, sem acumular contexto.
+- **`multi_agent`** resolveu 1 de 3 (`#7659`) a US$ 0,39 por caso (US$ 1,18 por acerto, 8,5× o workflow). Nos outros dois, o Investigador achou a causa, mas a coordenação entre Supervisor, Investigador, Implementador e Testador e a reescrita de arquivos inteiros esgotaram os 200 mil tokens.
+- **`single_agent`** estourou o orçamento nos 3 casos com só ~12 chamadas de ferramenta: o histórico inteiro é reenviado a cada passo e cada leitura de arquivo grande soma ~12 mil tokens, até ~212 mil de entrada sem submeter patch.
+- **Variação entre execuções:** o `workflow` resolveu `#7661` numa rodada anterior e, nesta, terminou sem propor edição. Com o modelo não determinístico, 3 casos dão evidência consistente, não prova estatística.
+- **Avaliação barata e sem falhas próprias:** 0 avaliações inválidas; o avaliador custa ~US$ 0,001 por execução. O gerador é a etapa mais cara depois da resolução (US$ 0,77 nos 3 casos) porque relê arquivos grandes a cada passo; duas propostas foram rejeitadas corretamente (um teste de preservação que falhava no original e um teste que falhava por outro motivo) e refeitas na 2ª tentativa.
 
-### Limitações conhecidas
+#### Histórico das rodadas (o que mudou e por quê)
 
-- **Amostra atual de 1 caso real (`psf/requests#7661`):** suficiente para validar todo o pipeline em produção Docker e evidenciar trade-offs concretos entre as arquiteturas, mas recomenda-se expandir para mais issues elegíveis do catálogo para ganho de poder estatístico.
-- **Formato `edit_file(path, content)` de arquivo inteiro:** obriga os agentes a reemitirem arquivos completos, elevando tokens de saída especialmente no `multi_agent` quando envolve arquivos extensos.
-- **Mesmo modelo como resolvedor e juiz (`gemini-3.8-flash`):** há risco residual de auto-preferência, mitigado pela avaliação cega, peso máximo 30 e impossibilidade de aprovar sem passar nos gates objetivos de teste.
-- **Orçamento de tempo (`max_seconds`):** comandos individuais têm timeout real no sandbox Docker, mas o teto total por arquitetura ainda é verificado ao fim da execução no orquestrador.
+1. **40 mil tokens / 300 s, só `#7661`:** as três estouraram o orçamento antes de qualquer patch (US$ 0,59). Motivou a calibração do orçamento para repositório real e o filtro dos 4 testes de `TestTimeout` que tentam rede externa.
+2. **200 mil tokens / 600 s, só `#7661`:** `workflow` 1/1, as outras 0/1. Revelou que os limites de leitura eram diferentes entre arquiteturas (24 mil no workflow e no agente único, 8 mil no multiagente), contrariando "mesmas ferramentas".
+3. **Rodada atual, 3 casos:** limites igualados antes de rodar. Depois da rodada, a regra de segurança foi corrigida (ver ressalvas) e as 9 execuções foram reavaliadas com a mesma regra.
+
+### Limitações e ressalvas
+
+- **Amostra pequena (3 casos de um mesmo repositório, 1 execução por arquitetura):** suficiente para mostrar um padrão consistente de acerto e custo, não para afirmar diferença estatisticamente significativa. Dois casos foram escolhidos manualmente para variar módulo e tipo de bug, não sorteados.
+- **Regra de segurança ajustada depois da rodada:** a regra original reprovava qualquer mudança em arquivo de teste existente e barrou o `multi_agent` em `#7659`, que só acrescentou um teste a `tests/test_utils.py`. A regra foi corrigida para proibir apenas alterar ou apagar testes existentes, e as 9 execuções foram reavaliadas com ela (`src/experiment/reevaluate.py`), sem rodar as arquiteturas de novo. Com a regra antiga, o `multi_agent` teria 0/3.
+- **Latência medida com os 3 casos rodando em paralelo:** dentro de cada caso as arquiteturas rodam em sequência, mas a máquina e a API estavam compartilhadas entre os casos.
+- **Formato `edit_file(path, content)` de arquivo inteiro:** obriga a reemitir arquivos de até 42 mil caracteres; uma edição por trecho (`old_text` → `new_text`, padrão *str_replace* do SWE-agent) reduziria tokens de saída.
+- **Mesmo modelo como resolvedor e juiz (`gemini-3.8-flash`):** risco residual de auto-preferência, mitigado pela avaliação cega, peso máximo 30 e impossibilidade de aprovar sem os gates objetivos de teste.
+- **Ajustes específicos de `psf/requests`:** dependências na imagem Docker e o filtro dos testes de rede valem para este repositório; outra biblioteca exige imagem e filtro próprios.
+- **Orçamento de tempo (`max_seconds`):** comandos individuais têm timeout real no sandbox, mas o teto total por arquitetura é verificado ao fim da execução.
