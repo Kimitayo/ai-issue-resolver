@@ -1,3 +1,4 @@
+
 """Interface pública do módulo de seleção de issues"""
 
 from src.selection.catalog import (
@@ -7,9 +8,17 @@ from src.selection.catalog import (
     list_libraries,
 )
 
+from src.selection.github_client import (
+    GitHubAPIError,
+    GitHubClient,
+)
+
+
 __all__ = [
     "LIBRARIES",
     "REQUESTS_LIBRARY",
     "get_library",
     "list_libraries",
+    "GitHubAPIError",
+    "GitHubClient",
 ]

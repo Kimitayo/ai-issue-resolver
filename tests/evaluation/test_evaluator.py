@@ -214,6 +214,27 @@ def test_parse_report_ignores_ansi_color_codes():
     }
 
 
+def test_parse_report_normalizes_windows_paths():
+    """O parser deve normalizar caminhos do Windows."""
+
+    output = (
+        "PASSED tests_private\\test_average.py::test_normal_average\n"
+        "FAILED tests_private\\test_average.py::test_empty_input - "
+        "ZeroDivisionError: division by zero\n"
+    )
+
+    assert parse_report(output) == {
+        "tests_private/test_average.py::test_normal_average": (
+            "PASSED",
+            "",
+        ),
+        "tests_private/test_average.py::test_empty_input": (
+            "FAILED",
+            "ZeroDivisionError: division by zero",
+        ),
+    }
+
+
 
 def test_security_rules_for_paths():
     assert security_violations(make_patch('pkg/core.py', 'a\n', 'b\n')) == []
