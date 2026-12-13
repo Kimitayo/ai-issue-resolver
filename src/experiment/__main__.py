@@ -17,6 +17,7 @@ from src.architectures.single_agent import SingleAgentResolver
 from src.architectures.workflow import WorkflowResolver
 from src.common.config import DEFAULT_BUDGET, get_llm_model
 from src.common.llm import create_llm
+from src.common.schemas import Budget
 from src.environments.adapter import SandboxEnvironmentManager
 from src.evaluation.agents import GeminiJudge, GeminiProposer
 from src.evaluation.evaluator import IssueEvaluator
@@ -126,6 +127,34 @@ def main() -> None:
         help="Máximo de tentativas do gerador de rubricas por caso (padrão: 6)",
     )
 
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=DEFAULT_BUDGET.max_tokens,
+        help=f"Orçamento máximo de tokens por arquitetura (padrão: {DEFAULT_BUDGET.max_tokens})",
+    )
+
+    parser.add_argument(
+        "--max-seconds",
+        type=int,
+        default=DEFAULT_BUDGET.max_seconds,
+        help=f"Tempo máximo em segundos por arquitetura (padrão: {DEFAULT_BUDGET.max_seconds})",
+    )
+
+    parser.add_argument(
+        "--max-tool-calls",
+        type=int,
+        default=DEFAULT_BUDGET.max_tool_calls,
+        help=f"Máximo de chamadas de ferramenta por arquitetura (padrão: {DEFAULT_BUDGET.max_tool_calls})",
+    )
+
+    parser.add_argument(
+        "--max-attempts",
+        type=int,
+        default=DEFAULT_BUDGET.max_attempts,
+        help=f"Máximo de tentativas por arquitetura (padrão: {DEFAULT_BUDGET.max_attempts})",
+    )
+
     args = parser.parse_args()
 
     # Carrega as variáveis de ambiente
@@ -205,6 +234,19 @@ def main() -> None:
         "seleção de issue": [selection_metrics],
     }
 
+    budget = Budget(
+        max_attempts=args.max_attempts,
+        max_tool_calls=args.max_tool_calls,
+        max_seconds=args.max_seconds,
+        max_tokens=args.max_tokens,
+    )
+
+    print("\n========== ORÇAMENTO DO EXPERIMENTO ==========")
+    print(f"Tentativas: {budget.max_attempts}")
+    print(f"Chamadas de ferramenta: {budget.max_tool_calls}")
+    print(f"Tempo máximo: {budget.max_seconds} s")
+    print(f"Tokens máximos: {budget.max_tokens}")
+
     with tempfile.TemporaryDirectory() as tmp:
         env = SandboxEnvironmentManager(
             backend=args.backend,
@@ -217,7 +259,7 @@ def main() -> None:
             env=env,
             resolvers=resolvers,
             evaluator=evaluator,
-            budget=DEFAULT_BUDGET,
+            budget=budget,
             out_dir=args.out,
             model=model,
             other_stages=other_stages,
