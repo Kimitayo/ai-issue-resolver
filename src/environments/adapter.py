@@ -38,6 +38,12 @@ DEFAULT_COMMAND_TIMEOUT = 180
 DEFAULT_MAX_OUTPUT_CHARS = 1_000_000
 MAX_SEARCH_HITS = 200
 
+# Filtros para execução hermética (--network none) de suítes públicas que contêm
+# testes dependentes de roteamento externo (ex.: TARPIT 10.255.255.1 em psf/requests).
+OFFLINE_PYTEST_FILTERS: dict[str, tuple[str, ...]] = {
+    "psf/requests": ("-k", "not test_connect_timeout and not test_total_timeout_connect"),
+}
+
 _UNSAFE_TARGET_CHARS = re.compile(r"[;&|`$<>\n\r\\]")
 
 
@@ -131,6 +137,7 @@ class RepoCache:
 @dataclass
 class _ActiveSandbox:
     env: Environment
+    repository: str
     manager: RawEnvironmentManager
     raw_tools: RawWorkspaceTools
     backend: BackendType
@@ -161,13 +168,8 @@ class SandboxWorkspaceTools:
     def search_code(self, query: str) -> ToolResult:
         try:
             hits = self._active.raw_tools.search_code(query)
-            lines = [
-                f"{item['file']}:{item['line']}: {item['content']}"
-                for item in hits[:MAX_SEARCH_HITS]
-            ]
-            if len(hits) > MAX_SEARCH_HITS:
-                lines.append(f"... ({len(hits) - MAX_SEARCH_HITS} ocorrências omitidas)")
-            return ToolResult(ok=True, output="\n".join(lines))
+            files = list(dict.fromkeys(item["file"] for item in hits))[:MAX_SEARCH_HITS]
+            return ToolResult(ok=True, output="\n".join(files))
         except Exception as exc:
             return ToolResult(ok=False, error=str(exc))
 
@@ -183,7 +185,11 @@ class SandboxWorkspaceTools:
         except Exception as exc:
             return ToolResult(ok=False, error=str(exc))
 
-    def _pytest_args(self, target: str | None) -> list[str]:
+    def _pytest_args(
+        self,
+        target: str | None,
+        extra_args: tuple[str, ...] = (),
+    ) -> list[str]:
         args = [
             "python",
             "-m",
@@ -195,12 +201,18 @@ class SandboxWorkspaceTools:
             "no:cacheprovider",
             "-o",
             "addopts=",
+            *extra_args,
         ]
         if target:
             args.append(target)
         return args
 
-    def _run_pytest_local(self, cwd: Path, target: str | None) -> ToolResult:
+    def _run_pytest_local(
+        self,
+        cwd: Path,
+        target: str | None,
+        extra_args: tuple[str, ...] = (),
+    ) -> ToolResult:
         workspace = self._active.manager.workspace_path
         src_dir = workspace / "src"
         py_entries = [str(workspace)]
@@ -223,7 +235,7 @@ class SandboxWorkspaceTools:
             }
         )
 
-        cmd = [sys.executable, *self._pytest_args(target)[1:]]
+        cmd = [sys.executable, *self._pytest_args(target, extra_args)[1:]]
         try:
             proc = subprocess.run(
                 cmd,
@@ -251,7 +263,12 @@ class SandboxWorkspaceTools:
             exit_code=proc.returncode,
         )
 
-    def _run_pytest_docker(self, container_workdir: str, target: str | None) -> ToolResult:
+    def _run_pytest_docker(
+        self,
+        container_workdir: str,
+        target: str | None,
+        extra_args: tuple[str, ...] = (),
+    ) -> ToolResult:
         info = self._active.manager.info
         if info is None or not info.container_id:
             return ToolResult(ok=False, error="Container Docker do sandbox não está ativo.")
@@ -278,7 +295,7 @@ class SandboxWorkspaceTools:
             "-e",
             "PYTEST_ADDOPTS=",
             info.container_id,
-            *self._pytest_args(target),
+            *self._pytest_args(target, extra_args),
         ]
         try:
             proc = subprocess.run(
@@ -311,9 +328,14 @@ class SandboxWorkspaceTools:
         except ValueError as exc:
             return ToolResult(ok=False, error=str(exc))
 
+        extra_args = (
+            OFFLINE_PYTEST_FILTERS.get(self._active.repository, ())
+            if clean_target is None
+            else ()
+        )
         if self._active.backend == "docker":
-            return self._run_pytest_docker(CONTAINER_WORKSPACE, clean_target)
-        return self._run_pytest_local(self._active.manager.workspace_path, clean_target)
+            return self._run_pytest_docker(CONTAINER_WORKSPACE, clean_target, extra_args)
+        return self._run_pytest_local(self._active.manager.workspace_path, clean_target, extra_args)
 
     def git_diff(self) -> ToolResult:
         try:
@@ -560,6 +582,7 @@ class SandboxEnvironmentManager:
         )
         self._active[workspace_id] = _ActiveSandbox(
             env=env,
+            repository=case.repository,
             manager=raw_manager,
             raw_tools=raw_tools,
             backend=self._backend,

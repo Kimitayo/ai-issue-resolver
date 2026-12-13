@@ -132,7 +132,7 @@ def test_local_sandbox_lifecycle_isolation_and_private_tests(tmp_path: Path) -> 
 
         found = tools_wf.search_code("def mean")
         assert found.ok
-        assert "src/pkg/math_ops.py:1:" in found.output
+        assert found.output.splitlines() == ["src/pkg/math_ops.py"]
 
         # Edição em workflow não afeta single_agent
         fixed = (
