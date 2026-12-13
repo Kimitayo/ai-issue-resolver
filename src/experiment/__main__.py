@@ -1,9 +1,9 @@
 
-"""Executa o experimento com a issue real congelada no snapshot de seleção
+"""Executa o experimento com a issue definitiva congelada em snapshot
 
-Executa as três arquiteturas e a avaliação independente com Gemini
-Utiliza o snapshot produzido pelo Issue Selector do integrante 1
-Mantém o ambiente de fixture como placeholder até a integração do integrante 2
+Executa Workflow, Single Agent e Multi-Agent sobre o mesmo caso
+Utiliza o snapshot versionado produzido pelo Issue Selector
+Mantém o ambiente de fixture até a integração do integrante 2
 """
 
 import argparse
@@ -25,28 +25,32 @@ from src.experiment.runner import run_experiment
 from src.selection.snapshot import load_selection_snapshot
 
 
+DEFAULT_EXPERIMENT_SNAPSHOT = (
+    Path("fixtures")
+    / "selections"
+    / "psf-requests-issue-7661-seed-42.json"
+)
+
+
 def main() -> None:
-    """Monta e executa o experimento com a issue selecionada"""
+    """Monta e executa o experimento com o caso selecionado"""
 
     parser = argparse.ArgumentParser(
         description="Executa o experimento de resolução de issues"
     )
 
     parser.add_argument(
-        '--out',
+        "--out",
         type=Path,
-        default=Path('results'),
-        help='Diretório para salvar os resultados do experimento',
+        default=Path("results"),
+        help="Diretório para salvar os resultados do experimento",
     )
 
     parser.add_argument(
-        '--snapshot',
+        "--snapshot",
         type=Path,
-        default=Path(
-            'results/selections/'
-            'psf-requests-issue-7651-seed-42.json'
-        ),
-        help='Arquivo JSON da seleção congelada',
+        default=DEFAULT_EXPERIMENT_SNAPSHOT,
+        help="Arquivo JSON da seleção congelada",
     )
 
     args = parser.parse_args()
@@ -54,10 +58,16 @@ def main() -> None:
     # Carrega as variáveis de ambiente
     load_dotenv()
 
-    # Carrega e valida o snapshot produzido pelo integrante 1
+    # Verifica a existência do snapshot
+    if not args.snapshot.exists():
+        raise FileNotFoundError(
+            f"Snapshot não encontrado: {args.snapshot}"
+        )
+
+    # Carrega e valida o snapshot definitivo
     snapshot = load_selection_snapshot(args.snapshot)
 
-    # Recupera a issue selecionada
+    # Recupera o caso selecionado
     case = snapshot.selection.case
 
     if case is None:
@@ -65,10 +75,11 @@ def main() -> None:
             "O snapshot não contém uma issue selecionada"
         )
 
-    # Utiliza a mesma issue nas três arquiteturas
+    # Utiliza a mesma issue e o mesmo commit nas três arquiteturas
     cases = [case]
 
     print("\n========== CASO DO EXPERIMENTO ==========")
+    print(f"Snapshot: {args.snapshot}")
     print(f"Repositório: {case.repository}")
     print(f"Issue: #{case.issue_number}")
     print(f"Título: {case.title}")
@@ -80,11 +91,13 @@ def main() -> None:
     model = get_llm_model()
     llm = create_llm()
 
+    print(f"\nModelo LLM: {model}")
+
     # Inicializa as três arquiteturas
     resolvers = {
-        'workflow': WorkflowResolver(llm=llm),
-        'single_agent': SingleAgentResolver(llm=llm),
-        'multi_agent': MultiAgentResolver(llm=llm),
+        "workflow": WorkflowResolver(llm=llm),
+        "single_agent": SingleAgentResolver(llm=llm),
+        "multi_agent": MultiAgentResolver(llm=llm),
     }
 
     # Inicializa o avaliador independente
@@ -100,7 +113,7 @@ def main() -> None:
 
         env = FixtureEnvironmentManager(Path(tmp))
 
-        # Executa o experimento com a issue congelada
+        # Executa o experimento com o caso congelado
         run_experiment(
             cases,
             env,
@@ -114,5 +127,5 @@ def main() -> None:
     print(f"\nRelatório em {args.out / 'report.md'}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
