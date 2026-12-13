@@ -4,6 +4,8 @@
 O relatório separa os custos de seleção, geração, resolução e avaliação.
 Os valores ausentes permanecem None, nunca são convertidos artificialmente em zero.
 """
+import math
+import os
 
 from collections.abc import Iterable
 from statistics import mean
@@ -57,6 +59,79 @@ PRICES: dict[str, Price] = {
 }
 
 
+def _price_for_model(model: str) -> Price | None:
+    """
+    Recupera o preço configurado para o provedor e modelo.
+
+    Preços genéricos configurados no .env têm prioridade.
+    A tabela histórica é mantida para o Gemini.
+    """
+
+    if "::" in model:
+        provider, model_name = model.split("::", 1)
+    else:
+        provider = os.getenv("LLM_PROVIDER", "google").strip().lower()
+        model_name = model
+
+    input_raw = os.getenv(
+        "LLM_INPUT_PRICE_PER_1M_USD", ""
+    ).strip()
+
+    output_raw = os.getenv(
+        "LLM_OUTPUT_PRICE_PER_1M_USD", ""
+    ).strip()
+
+    if provider in {"google", "gemini"}:
+        input_raw = (
+            input_raw
+            or os.getenv("GEMINI_INPUT_PRICE_PER_1M_USD", "").strip()
+        )
+
+        output_raw = (
+            output_raw
+            or os.getenv("GEMINI_OUTPUT_PRICE_PER_1M_USD", "").strip()
+        )
+
+    if input_raw or output_raw:
+
+        if not input_raw or not output_raw:
+            return None
+
+        try:
+            input_price = float(input_raw)
+            output_price = float(output_raw)
+
+        except ValueError:
+            return None
+
+        if (
+            not math.isfinite(input_price)
+            or not math.isfinite(output_price)
+            or input_price < 0
+            or output_price < 0
+        ):
+            return None
+
+        return Price(
+            input_per_million=input_price,
+            output_per_million=output_price,
+            as_of=os.getenv(
+                "LLM_PRICE_AS_OF",
+                "Configuração manual",
+            ),
+            valid_until=None,
+            source=os.getenv(
+                "LLM_PRICE_SOURCE",
+                "Configuração do arquivo .env",
+            ),
+        )
+
+    if provider in {"google", "gemini"}:
+        return PRICES.get(model_name)
+
+    return None
+
+
 def cost_usd(
     model: str,
     input_tokens: int | None,
@@ -64,7 +139,7 @@ def cost_usd(
 ) -> float | None:
     """Calcula o custo com base na tabela de preços registrada."""
 
-    price = PRICES.get(model)
+    price = _price_for_model(model)
 
     if price is None:
         return None
@@ -392,7 +467,7 @@ def render_markdown(
 ) -> str:
     """Gera o relatório geral, incluindo os custos de seleção."""
 
-    price = PRICES.get(model)
+    price = _price_for_model(model)
 
     lines = [
         f"Modelo: `{model}`. "

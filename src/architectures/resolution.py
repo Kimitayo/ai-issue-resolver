@@ -13,7 +13,7 @@ from time import monotonic
 from typing import Literal, TypeVar
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_google_genai import ChatGoogleGenerativeAI
+from src.common.llm import apply_request_limits
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.common.config import MAX_FILE_CHARS, MAX_OBSERVATION_CHARS
@@ -183,13 +183,11 @@ class Run:
             if provider is None:
                 from src.common.llm import create_llm
                 provider = self.llm = create_llm()
-            if isinstance(provider, ChatGoogleGenerativeAI):
-                limit = min(provider.max_output_tokens or remaining_tokens, remaining_tokens)
-                timeout = min(provider.timeout or math.ceil(self.remaining_seconds),
-                              math.ceil(self.remaining_seconds))
-                provider = provider.model_copy(update={
-                    "max_output_tokens": limit, "timeout": max(1, timeout), "max_retries": 1,
-                })
+            provider = apply_request_limits(
+                provider,
+                max_output_tokens=remaining_tokens,
+                timeout_seconds=math.ceil(self.remaining_seconds),
+            )
             model = provider.with_structured_output(schema, include_raw=True)
         except Exception as exc:
             self.usage_complete = False

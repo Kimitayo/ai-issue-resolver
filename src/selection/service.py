@@ -21,7 +21,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from src.common.config import DEFAULT_SEED, get_llm_model
+from src.common.config import DEFAULT_SEED
+from src.common.config import get_llm_identifier
 from src.common.llm import create_llm
 from src.common.schemas import (
     IssueDiscoveryResult,
@@ -113,7 +114,7 @@ class IssueSelectionService:
 
         load_dotenv()
 
-        model_name = get_llm_model()
+        model_name = get_llm_identifier()
 
         llm = create_llm()
 

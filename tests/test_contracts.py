@@ -61,3 +61,29 @@ def test_config(monkeypatch):
         get_llm_model()
     monkeypatch.setenv('LLM_MODEL', 'example-model')
     assert get_llm_model() == 'example-model'
+
+
+def test_provider_config(monkeypatch):
+    from src.common.config import (
+        get_llm_provider,
+        get_llm_identifier,
+    )
+
+    monkeypatch.setenv("LLM_PROVIDER", "google")
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.8-flash")
+
+    assert get_llm_provider() == "google"
+    assert get_llm_identifier() == "google::gemini-3.8-flash"
+
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+    assert get_llm_provider() == "google"
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+
+    assert get_llm_provider() == "openai"
+
+    monkeypatch.setenv("LLM_PROVIDER", "provedor_inexistente")
+
+    with pytest.raises(ValueError):
+        get_llm_provider()

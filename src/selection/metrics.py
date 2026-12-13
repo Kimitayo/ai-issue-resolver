@@ -103,10 +103,16 @@ class SelectionMetrics(BaseModel):
     recorded_at_utc: datetime
 
 
-def _read_price(environment_variable: str) -> float | None:
-    """Recupera e valida o preço por milhão de tokens"""
+def _read_price(
+    environment_variable: str,
+    fallback_variable: str | None = None,
+) -> float | None:
+    """Recupera e valida o preço por milhão de tokens."""
 
     raw_value = os.getenv(environment_variable, "").strip()
+
+    if not raw_value and fallback_variable:
+        raw_value = os.getenv(fallback_variable, "").strip()
 
     if not raw_value:
         return None
@@ -120,7 +126,7 @@ def _read_price(environment_variable: str) -> float | None:
 
     if not math.isfinite(price) or price < 0:
         raise ValueError(
-            f"{environment_variable} precisa ser um número finito e não negativo"
+            f"{environment_variable} precisa ser finito e não negativo"
         )
 
     return price
@@ -142,19 +148,39 @@ def build_selection_metrics(
 
     pricing_error = ""
 
+    provider = model.split("::", 1)[0] if "::" in model else (
+        os.getenv("LLM_PROVIDER", "google").strip().lower()
+    )
+
+    legacy_input = (
+        "GEMINI_INPUT_PRICE_PER_1M_USD"
+        if provider in {"google", "gemini"}
+        else None
+    )
+
+    legacy_output = (
+        "GEMINI_OUTPUT_PRICE_PER_1M_USD"
+        if provider in {"google", "gemini"}
+        else None
+    )
+
     try:
         input_price = _read_price(
-            "GEMINI_INPUT_PRICE_PER_1M_USD"
+            "LLM_INPUT_PRICE_PER_1M_USD",
+            legacy_input,
         )
 
         output_price = _read_price(
-            "GEMINI_OUTPUT_PRICE_PER_1M_USD"
+            "LLM_OUTPUT_PRICE_PER_1M_USD",
+            legacy_output,
         )
 
     except ValueError as exc:
         input_price = None
         output_price = None
         pricing_error = str(exc)
+
+
 
     cost_usd = None
 

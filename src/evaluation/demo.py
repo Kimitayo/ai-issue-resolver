@@ -12,7 +12,7 @@ para uma pasta temporária.
 import tempfile
 from pathlib import Path
 
-from src.common.config import get_llm_model
+from src.common.config import get_llm_identifier
 from src.common.schemas import IssueCase, Metrics, ResolutionResult
 from src.evaluation.agents import GeminiJudge, GeminiProposer
 from src.evaluation.evaluator import IssueEvaluator
@@ -35,7 +35,7 @@ CANDIDATES = {
 def main() -> None:
     from dotenv import load_dotenv
     load_dotenv()
-    model = get_llm_model()
+    model = get_llm_identifier()
     case = IssueCase.model_validate_json((Path(__file__).parents[2] / 'fixtures/issue.json').read_text())
     with tempfile.TemporaryDirectory() as tmp:
         store = ArtifactStore(Path(tmp) / 'private_eval')

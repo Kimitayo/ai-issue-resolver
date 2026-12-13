@@ -46,7 +46,7 @@ VERSION_PATTERN = re.compile(
     r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$"
 )
 
-DEFAULT_MAX_ISSUES_TO_CLASSIFY = 50
+DEFAULT_MAX_ISSUES_TO_CLASSIFY = 5
 
 
 class IssueSelector:

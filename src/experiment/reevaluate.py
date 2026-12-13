@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from src.common.config import get_llm_model
+from src.common.config import get_llm_identifier
 from src.common.contracts import EnvironmentManager
 from src.common.schemas import IssueCase
 from src.evaluation.evaluator import IssueEvaluator
@@ -51,7 +51,7 @@ def reevaluate(runs_dir: Path, out_dir: Path, cases: list[IssueCase], env: Envir
 def main() -> None:
     from src.common.llm import create_llm
     from src.environments.adapter import SandboxEnvironmentManager
-    from src.evaluation.agents import GeminiJudge
+    from src.evaluation.agents import LLMJudge
     from src.evaluation.store import ArtifactStore
     from src.experiment.__main__ import DEFAULT_SELECTION_METRICS, DEFAULT_SNAPSHOT, load_selection_metrics
     from src.selection.snapshot import load_selection_snapshot
@@ -64,11 +64,11 @@ def main() -> None:
     parser.add_argument('--case', type=Path, action='append', default=[])
     args = parser.parse_args()
     load_dotenv()
-    model = get_llm_model()
+    model = get_llm_identifier()
     case = load_selection_snapshot(args.snapshot).selection.case
     cases = [case, *(IssueCase.model_validate_json(p.read_text('utf-8')) for p in args.case)]
     selection = load_selection_metrics(args.selection_metrics, case, model)
-    evaluator = IssueEvaluator(ArtifactStore(), judge=GeminiJudge(create_llm()))
+    evaluator = IssueEvaluator(ArtifactStore(), judge=LLMJudge(create_llm()))
     with tempfile.TemporaryDirectory() as tmp:
         env = SandboxEnvironmentManager(backend='docker', base_temp_dir=Path(tmp))
         reevaluate(args.source / 'runs', args.out, cases, env, evaluator, model,

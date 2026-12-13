@@ -126,7 +126,7 @@ class IssueClassifierQuotaError(IssueClassifierError):
         self.retry_after_seconds = retry_after_seconds
 
         message = (
-            f"Limite de requisições da API Gemini atingido "
+            f"Limite de requisições do provedor de IA atingido "
             f"durante a classificação da issue #{issue_number}."
         )
 
@@ -212,6 +212,10 @@ def _is_quota_error(exc: Exception) -> bool:
         "quota_exceeded",
         "rate limit exceeded",
         "too many requests",
+        "rate_limit_error",
+        "ratelimiterror",
+        "rate_limit",
+        "insufficient_quota",
     )
 
     return any(

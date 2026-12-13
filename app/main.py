@@ -29,7 +29,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import streamlit as st
 
-from src.common.config import DEFAULT_BUDGET, DEFAULT_SEED, get_llm_model
+from src.common.config import DEFAULT_BUDGET, DEFAULT_SEED
+from src.common.config import get_llm_identifier
 from src.common.llm import create_llm
 from src.environments.models import DEFAULT_SANDBOX_IMAGE
 from src.selection.catalog import LIBRARIES, get_library
@@ -53,7 +54,7 @@ STATE_DEFAULTS = {
     "current_step": 1,
     "library_name": None,
     "seed": DEFAULT_SEED,
-    "max_issues_to_classify": 50,
+    "max_issues_to_classify": 5,
     "model_name": None,
     "selector": None,
     "discovery": None,
@@ -368,7 +369,7 @@ def run_discovery(library_name: str, seed: int, max_issues: int) -> None:
     clear_discovery_data()
 
     library = get_library(library_name)
-    model_name = get_llm_model()
+    model_name = get_llm_identifier()
 
     with st.spinner("Consultando o GitHub e classificando as issues..."):
         started = time.perf_counter()
@@ -457,9 +458,9 @@ def render_library_step() -> None:
         max_issues = st.number_input(
             "Máximo de issues a classificar",
             min_value=1,
-            max_value=100,
-            value=50,
-            step=5,
+            max_value=10,
+            value=5,
+            step=1,
         )
 
     st.info(

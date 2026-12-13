@@ -15,11 +15,12 @@ from dotenv import load_dotenv
 from src.architectures.multi_agent.resolver import MultiAgentResolver
 from src.architectures.single_agent import SingleAgentResolver
 from src.architectures.workflow import WorkflowResolver
-from src.common.config import DEFAULT_BUDGET, get_llm_model
+from src.common.config import DEFAULT_BUDGET
+from src.common.config import get_llm_identifier
 from src.common.llm import create_llm
 from src.common.schemas import Budget, IssueCase
 from src.environments.adapter import SandboxEnvironmentManager
-from src.evaluation.agents import GeminiJudge, GeminiProposer
+from src.evaluation.agents import LLMJudge, LLMProposer
 from src.evaluation.evaluator import IssueEvaluator
 from src.evaluation.store import ArtifactStore
 from src.experiment.runner import run_experiment
@@ -77,11 +78,23 @@ def load_selection_metrics(
         )
 
     if metrics.model != model:
-        raise ValueError(
-            f"O modelo da seleção ({metrics.model}) "
-            f"difere do modelo do experimento ({model})"
+
+        # Compatibilidade com métricas antigas, que registravam
+        # somente o identificador do modelo, sem o provedor.
+        provider, separator, model_name = model.partition("::")
+
+        legacy_compatible = (
+            separator == "::"
+            and provider == "google"
+            and metrics.model == model_name
         )
 
+        if not legacy_compatible:
+            raise ValueError(
+                f"O modelo da seleção ({metrics.model}) "
+                f"difere do modelo do experimento ({model}). "
+                "Execute novamente a seleção com o provedor atual."
+            )
     return metrics
 
 
@@ -190,7 +203,7 @@ def main() -> None:
         )
 
     # 2. Recupera o modelo configurado
-    model = get_llm_model()
+    model = get_llm_identifier()
 
     # 3. Carrega e valida as métricas da seleção
     selection_metrics = load_selection_metrics(
@@ -239,9 +252,9 @@ def main() -> None:
     # 6. Inicializa o avaliador independente
     evaluator = IssueEvaluator(
         ArtifactStore(),
-        GeminiProposer(llm),
+        LLMProposer(llm),
         max_generation_attempts=args.max_generation_attempts,
-        judge=GeminiJudge(llm),
+        judge=LLMJudge(llm),
     )
 
     # 7. Converte as métricas da seleção em uma etapa adicional
