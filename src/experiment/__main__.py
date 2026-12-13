@@ -17,7 +17,7 @@ from src.architectures.single_agent import SingleAgentResolver
 from src.architectures.workflow import WorkflowResolver
 from src.common.config import DEFAULT_BUDGET, get_llm_model
 from src.common.llm import create_llm
-from src.common.schemas import Budget
+from src.common.schemas import Budget, IssueCase
 from src.environments.adapter import SandboxEnvironmentManager
 from src.evaluation.agents import GeminiJudge, GeminiProposer
 from src.evaluation.evaluator import IssueEvaluator
@@ -155,6 +155,21 @@ def main() -> None:
         help=f"Máximo de tentativas por arquitetura (padrão: {DEFAULT_BUDGET.max_attempts})",
     )
 
+    parser.add_argument(
+        "--case",
+        type=Path,
+        action="append",
+        default=[],
+        help="IssueCase JSON adicional (repetível), ex.: fixtures/cases/psf-requests-issue-7652.json",
+    )
+
+    parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        help="Roda só estes case_id (repetível); depois rode sem --only para juntar tudo no relatório (o que já foi salvo não roda de novo)",
+    )
+
     args = parser.parse_args()
 
     # Carrega as variáveis de ambiente
@@ -253,9 +268,14 @@ def main() -> None:
             base_temp_dir=Path(tmp),
         )
 
-        # 8. Executa o experimento
+        # 8. Executa o experimento (caso do snapshot + casos adicionais, filtrados por --only)
+        cases = [case, *(IssueCase.model_validate_json(p.read_text(encoding="utf-8")) for p in args.case)]
+        if args.only:
+            cases = [c for c in cases if c.case_id in args.only]
+            if not cases:
+                raise ValueError(f"Nenhum caso corresponde a --only {args.only}")
         run_experiment(
-            cases=[case],
+            cases=cases,
             env=env,
             resolvers=resolvers,
             evaluator=evaluator,
