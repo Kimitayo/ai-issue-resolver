@@ -9,6 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     GIT_TERMINAL_PROMPT=0 \
+    PYTHONPATH=/workspace \
     HOME=/tmp
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

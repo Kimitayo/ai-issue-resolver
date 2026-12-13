@@ -8,7 +8,7 @@ from src.environments.manager import EnvironmentManager
 from src.tools.mock_tools import MockTools
 from src.tools.workspace_tools import WorkspaceTools
 
-EXPECTED_ENV_METHODS = ("setup", "execute", "get_diff", "reset", "teardown")
+EXPECTED_ENV_METHODS = ("setup", "execute", "get_diff", "reset", "cleanup")
 EXPECTED_TOOL_METHODS = (
     "read_file",
     "write_file",

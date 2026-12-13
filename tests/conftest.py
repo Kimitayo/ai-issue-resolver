@@ -22,6 +22,10 @@ def sample_git_repo(tmp_path: Path) -> Path:
     (repo / "src").mkdir(parents=True)
     (repo / "tests").mkdir(parents=True)
 
+    (repo / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\npythonpath = ["."]\n',
+        encoding="utf-8",
+    )
     (repo / "src" / "__init__.py").write_text("", encoding="utf-8")
     (repo / "src" / "calculator.py").write_text(
         "def add(a: int, b: int) -> int:\n    return a - b  # bug intencional\n",
@@ -36,7 +40,7 @@ def sample_git_repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True)
-    subprocess.run(["git", "add", "src", "tests"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "pyproject.toml", "src", "tests"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "Initial commit"], cwd=repo, check=True, capture_output=True)
     return repo
 
@@ -55,7 +59,7 @@ def env_manager(sample_git_repo: Path, tmp_path: Path) -> Iterator[EnvironmentMa
     try:
         yield manager
     finally:
-        manager.teardown()
+        manager.cleanup()
 
 
 @pytest.fixture
@@ -73,7 +77,7 @@ def docker_env_manager(sample_git_repo: Path, tmp_path: Path) -> Iterator[Enviro
     try:
         yield manager
     finally:
-        manager.teardown()
+        manager.cleanup()
 
 
 @pytest.fixture

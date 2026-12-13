@@ -30,6 +30,7 @@ _HOST_ONLY_ENV_KEYS: frozenset[str] = frozenset(
         "TMPDIR",
         "TEMP",
         "TMP",
+        "PYTHONPATH",
     }
 )
 
@@ -144,6 +145,14 @@ class LocalSandboxBackend:
             raise NotADirectoryError(f"Diretório de trabalho inválido: {rel_cwd}")
 
         sanitized_env = self._security.build_sanitized_env()
+        workspace_str = str(self._workspace)
+        existing_pythonpath = sanitized_env.get("PYTHONPATH", "")
+        sanitized_env["PYTHONPATH"] = (
+            f"{workspace_str}{os.pathsep}{existing_pythonpath}"
+            if existing_pythonpath
+            else workspace_str
+        )
+
         return _run_subprocess(
             cmd=tokens,
             cwd=target_cwd,
@@ -228,6 +237,8 @@ class DockerSandboxBackend:
             "-e",
             "HOME=/tmp",
             "-e",
+            f"PYTHONPATH={CONTAINER_WORKSPACE}",
+            "-e",
             "GIT_CONFIG_COUNT=1",
             "-e",
             "GIT_CONFIG_KEY_0=safe.directory",
@@ -267,6 +278,8 @@ class DockerSandboxBackend:
             container_cwd,
             "-e",
             "HOME=/tmp",
+            "-e",
+            f"PYTHONPATH={CONTAINER_WORKSPACE}",
             "-e",
             "GIT_CONFIG_COUNT=1",
             "-e",

@@ -18,15 +18,15 @@ def test_sandbox_isolates_mutations_from_upstream_repo(
 
 def test_real_command_execution_and_reset(env_manager: EnvironmentManager) -> None:
     failing = env_manager.execute(["pytest", "-q"])
-    assert not failing.succeeded
-    assert failing.exit_code == 1
+    assert not failing.succeeded, f"stderr: {failing.stderr}"
+    assert failing.exit_code == 1, f"stdout: {failing.stdout}\nstderr: {failing.stderr}"
 
     (env_manager.workspace_path / "src" / "calculator.py").write_text(
         "def add(a: int, b: int) -> int:\n    return a + b\n",
         encoding="utf-8",
     )
     passing = env_manager.execute(["pytest", "-q"])
-    assert passing.succeeded
+    assert passing.succeeded, f"stdout: {passing.stdout}\nstderr: {passing.stderr}"
 
     env_manager.reset()
     assert env_manager.get_diff() == ""

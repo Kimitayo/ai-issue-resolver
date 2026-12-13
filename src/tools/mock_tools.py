@@ -132,3 +132,6 @@ class MockTools:
     def get_git_diff(self) -> str:
         self.call_log.append({"method": "get_git_diff"})
         return "[MOCK] diff simulado"
+
+    def get_diff(self) -> str:
+        return self.get_git_diff()

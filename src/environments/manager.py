@@ -73,7 +73,7 @@ class EnvironmentManager:
     ) -> Path:
         """Cria cópia isolada do repositório, inicializa o backend e aplica políticas."""
         if self._sandbox_root is not None:
-            self.teardown()
+            self.cleanup()
 
         source = Path(repo_path).resolve()
         if not source.exists() or not source.is_dir():
@@ -129,7 +129,7 @@ class EnvironmentManager:
 
             return workspace
         except Exception:
-            self.teardown()
+            self.cleanup()
             if sandbox_root.exists():
                 shutil.rmtree(sandbox_root, ignore_errors=True)
             raise
@@ -183,7 +183,7 @@ class EnvironmentManager:
             self.execute(["git", "checkout", "--", "."])
             self.execute(["git", "clean", "-fd"])
 
-    def teardown(self) -> None:
+    def cleanup(self) -> None:
         """Encerra o container (se houver) e remove o diretório temporário do sandbox."""
         if self._backend is not None:
             self._backend.stop()
@@ -196,6 +196,10 @@ class EnvironmentManager:
         self._security = None
         self._info = None
 
+    def teardown(self) -> None:
+        """Alias de compatibilidade para `cleanup()`."""
+        self.cleanup()
+
     def __enter__(self) -> EnvironmentManager:
         return self
 
@@ -205,4 +209,4 @@ class EnvironmentManager:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        self.teardown()
+        self.cleanup()

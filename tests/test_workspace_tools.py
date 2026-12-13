@@ -26,7 +26,7 @@ def test_real_workflow_read_search_edit_and_verify(workspace_tools: WorkspaceToo
     )
 
     test_run = workspace_tools.run_command(["pytest", "-q"])
-    assert test_run.succeeded
+    assert test_run.succeeded, f"stdout: {test_run.stdout}\nstderr: {test_run.stderr}"
     assert "+    return a + b" in workspace_tools.get_git_diff()
 
 

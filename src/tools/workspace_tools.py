@@ -183,3 +183,6 @@ class WorkspaceTools:
     def get_git_diff(self) -> str:
         res = self.run_command(["git", "diff"])
         return res.stdout
+
+    def get_diff(self) -> str:
+        return self.get_git_diff()

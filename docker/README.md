@@ -5,7 +5,7 @@ Este diretório contém a definição da imagem de container utilizada pelo back
 ## Conteúdo
 
 - `Dockerfile`: Imagem baseada em `python:3.12-slim` com `git`, `ripgrep`, `pytest`, `ruff` e `mypy` pré-instalados, configuração global `safe.directory=/workspace` e execução sem privilégios de `root`.
-- `entrypoint.sh`: Inicializa `HOME` gravável para mapeamentos dinâmicos `--user <uid>:<gid>` e trata `SIGTERM`/`SIGINT` para teardown rápido.
+- `entrypoint.sh`: Inicializa `HOME` gravável para mapeamentos dinâmicos `--user <uid>:<gid>` e trata `SIGTERM`/`SIGINT` para cleanup rápido.
 - `docker-compose.yml`: Especificação de build e parâmetros padrão de hardening (`network_mode: none`, `cap_drop: ALL`, `no-new-privileges`).
 - `.dockerignore`: Impede envio de caches e arquivos sensíveis ao contexto de build.
 
@@ -30,7 +30,7 @@ with EnvironmentManager(
     backend="docker",
     docker_config=DockerConfig(
         image="ai-issue-resolver-sandbox:latest",
-        auto_build=True,  # Constrói a partir de docker/Dockerfile se ainda não existir localmente
+        auto_build=True,
     ),
 ) as env:
     env.setup("/caminho/para/repositorio")
