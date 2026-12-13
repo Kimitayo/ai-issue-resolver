@@ -18,10 +18,10 @@ Saídas: `results/runs/<caso>__<arquitetura>.json` (uma execução por arquivo; 
 
 Procure por `PLACEHOLDER(integrante N)` no código.
 
-- [ ] **Integrante 1 · seleção:** em `__main__.py`, trocar a fixture `fixtures/issue.json` pela lista congelada do `Selector.select(library, DEFAULT_SEED)`. Mandar também latência e tokens da seleção, que entram em `stage_costs(..., other_stages={'seleção': [...]})`.
-- [ ] **Integrante 2 · ambiente:** em `__main__.py`, trocar `FixtureEnvironmentManager` pelo `EnvironmentManager` real. Requisitos da avaliação: `run_tests` e `run_private_tests` com o texto do `pytest -rA`, `COLUMNS` largo e `exit_code` preenchido; testes privados fora da área editável; `private_eval/` fora dos contêineres dos resolvedores; `tools()` só com as 6 ferramentas públicas; timeout de verdade (hoje o tempo só é checado depois que o resolver termina).
+- [x] **Integrante 1 · seleção:** integrado via snapshot congelado (`fixtures/selections/psf-requests-issue-7661-seed-42.json`) e métricas da seleção em `other_stages`.
+- [x] **Integrante 2 · ambiente:** integrado via `SandboxEnvironmentManager` (`src/environments/adapter.py`), adaptando o sandbox Docker do Integrante 2 aos protocolos de `src/common/contracts.py` (`pytest -rA`, `COLUMNS=10000`, `apply_patch` seguro e `/private_tests:ro` fora do workspace).
 - [x] **Integrante 3 · workflow e agente único:** incluídos com o mesmo Gemini. Veja [arquiteturas e demo](../architectures/README.md).
-- [x] **Integrante 4 · multiagente:** já ligado. Achado da primeira execução real, abaixo.
+- [x] **Integrante 4 · multiagente:** já ligado.
 - [x] **Integrante 5 · avaliação:** gerador e juiz Gemini, avaliador e métricas.
 
 ## Primeira execução real (2026-12-12, fixture `average`, só multiagente)
