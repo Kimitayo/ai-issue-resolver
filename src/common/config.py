@@ -10,6 +10,11 @@ DEFAULT_BUDGET = Budget(max_attempts=3, max_tool_calls=30,
                         max_seconds=600, max_tokens=200000)
 ISSUE_STATE = 'open'
 
+# Limites de leitura iguais nas três arquiteturas e no gerador (o enunciado exige as mesmas ferramentas).
+# 50k cobre os maiores módulos de psf/requests (~42k) para ler o arquivo inteiro antes de reescrevê-lo.
+MAX_FILE_CHARS = 50_000        # leitura de arquivo e tamanho máximo de arquivo editado
+MAX_OBSERVATION_CHARS = 6_000  # demais saídas de ferramenta (busca, testes, listagem)
+
 
 def get_llm_model() -> str:
     model = os.getenv('LLM_MODEL', '').strip()
