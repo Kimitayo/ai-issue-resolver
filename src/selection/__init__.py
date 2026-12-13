@@ -32,6 +32,12 @@ from src.selection.snapshot import (
     load_selection_snapshot,
 )
 
+from src.selection.service import (
+    DiscoverySession,
+    IssueSelectionService,
+    SelectionCompletion,
+)
+
 # Mantém compatibilidade com o contrato de integração
 Selector = IssueSelector
 
@@ -53,4 +59,7 @@ __all__ = [
     "SelectionSnapshot",
     "save_selection_snapshot",
     "load_selection_snapshot",
+    "DiscoverySession",
+    "IssueSelectionService",
+    "SelectionCompletion",
 ]
