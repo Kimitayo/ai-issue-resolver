@@ -46,11 +46,32 @@ def test_rejects_reproduction_tests_outside_map(store, repro):
         store.freeze(RUBRICS, BUNDLE, TESTS, repro)
 
 
+
 def test_files_are_private_and_read_only(store):
+    """Verifica as permissões respeitando as diferenças entre sistemas."""
+
     store.freeze(RUBRICS, BUNDLE, TESTS, REPRO)
-    case_dir = store.root / 'demo-1'
-    assert stat.S_IMODE(os.stat(case_dir).st_mode) == 0o700
-    assert all(stat.S_IMODE(os.stat(p).st_mode) == 0o400 for p in case_dir.iterdir())
+
+    case_dir = store.root / "demo-1"
+
+    if os.name == "nt":
+        # No Windows, chmod em arquivos controla principalmente
+        # o atributo somente leitura.
+        # Permissões de diretório exigem ACLs próprias.
+        assert all(
+            not (os.stat(path).st_mode & stat.S_IWRITE)
+            for path in case_dir.iterdir()
+        )
+
+    else:
+        # No Linux e macOS, verificamos os modos POSIX.
+        assert stat.S_IMODE(os.stat(case_dir).st_mode) == 0o700
+
+        assert all(
+            stat.S_IMODE(os.stat(path).st_mode) == 0o400
+            for path in case_dir.iterdir()
+        )
+
 
 
 def test_cannot_freeze_twice(store):

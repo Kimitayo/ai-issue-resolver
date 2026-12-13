@@ -196,6 +196,25 @@ def test_parse_report_reads_pytest_summary_lines():
                                  'b.py': ('ERROR', '')}
 
 
+def test_parse_report_ignores_ansi_color_codes():
+    """O parser deve reconhecer resultados mesmo com cores ANSI."""
+
+    output = (
+        "\x1b[32mPASSED\x1b[0m a.py::test_one\n"
+        "\x1b[31mFAILED\x1b[0m a.py::test_two - "
+        "ZeroDivisionError: division by zero\n"
+    )
+
+    assert parse_report(output) == {
+        "a.py::test_one": ("PASSED", ""),
+        "a.py::test_two": (
+            "FAILED",
+            "ZeroDivisionError: division by zero",
+        ),
+    }
+
+
+
 def test_security_rules_for_paths():
     assert security_violations(make_patch('pkg/core.py', 'a\n', 'b\n')) == []
     assert security_violations(make_patch('pkg/test_core.py', 'a\n', 'b\n'))
