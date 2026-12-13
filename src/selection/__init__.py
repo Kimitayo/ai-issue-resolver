@@ -26,6 +26,12 @@ from src.selection.policy import (
 
 from src.selection.selector import IssueSelector
 
+from src.selection.snapshot import (
+    SelectionSnapshot,
+    save_selection_snapshot,
+    load_selection_snapshot,
+)
+
 
 __all__ = [
     "LIBRARIES",
@@ -40,4 +46,7 @@ __all__ = [
     "assess_eligibility",
     "precheck_issue",
     "IssueSelector",
+    "SelectionSnapshot",
+    "save_selection_snapshot",
+    "load_selection_snapshot",
 ]
