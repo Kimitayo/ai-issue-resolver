@@ -1,5 +1,5 @@
 
-"""Testes unitários do classificador semântico de issues"""
+"""Testes unitários do classificador semântico de issues e suas métricas"""
 
 import pytest
 
@@ -19,14 +19,16 @@ class FakeLLM:
         self.schema = None
         self.method = None
         self.messages = None
+        self.config = None
 
     def with_structured_output(self, schema, method=None):
         self.schema = schema
         self.method = method
         return self
 
-    def invoke(self, messages):
+    def invoke(self, messages, config=None):
         self.messages = messages
+        self.config = config
         return self.response
 
 
@@ -73,7 +75,6 @@ def test_classifier_uses_structured_output(valid_assessment):
     """Verifica configuração da saída estruturada"""
 
     llm = FakeLLM(valid_assessment)
-
     classifier = IssueClassifier(llm)
 
     assert classifier.structured_model is llm
@@ -82,7 +83,7 @@ def test_classifier_uses_structured_output(valid_assessment):
 
 
 def test_classifies_valid_issue(issue, valid_assessment):
-    """Verifica classificação de uma issue válida"""
+    """Verifica classificação e registro da chamada ao modelo"""
 
     llm = FakeLLM(valid_assessment)
     classifier = IssueClassifier(llm)
@@ -95,6 +96,10 @@ def test_classifies_valid_issue(issue, valid_assessment):
     assert result == valid_assessment
     assert result.category == "bug"
     assert result.complexity == "low"
+
+    assert classifier.meter.model_calls == 1
+    assert llm.config is not None
+    assert len(llm.config["callbacks"]) == 1
 
 
 def test_classifier_accepts_dictionary_response(issue, valid_assessment):
@@ -110,6 +115,7 @@ def test_classifier_accepts_dictionary_response(issue, valid_assessment):
 
     assert isinstance(result, IssueAssessment)
     assert result.category == "bug"
+    assert classifier.meter.model_calls == 1
 
 
 def test_classifier_rejects_invalid_issue(issue, valid_assessment):
@@ -124,6 +130,7 @@ def test_classifier_rejects_invalid_issue(issue, valid_assessment):
         classifier.classify(issue, REQUESTS_LIBRARY)
 
     assert llm.messages is None
+    assert classifier.meter.model_calls == 0
 
 
 def test_classifier_rejects_invalid_model_response(issue):
@@ -138,12 +145,15 @@ def test_classifier_rejects_invalid_model_response(issue):
     with pytest.raises(IssueClassifierError):
         classifier.classify(issue, REQUESTS_LIBRARY)
 
+    assert classifier.meter.model_calls == 1
+
 
 def test_classifier_handles_model_failure(issue):
-    """Verifica tratamento de falha durante a chamada ao modelo"""
+    """Verifica tratamento de falhas durante a chamada ao modelo"""
 
     class BrokenLLM(FakeLLM):
-        def invoke(self, messages):
+        def invoke(self, messages, config=None):
+            self.config = config
             raise RuntimeError("API indisponível")
 
     llm = BrokenLLM(None)
@@ -151,6 +161,8 @@ def test_classifier_handles_model_failure(issue):
 
     with pytest.raises(IssueClassifierError):
         classifier.classify(issue, REQUESTS_LIBRARY)
+
+    assert classifier.meter.model_calls == 1
 
 
 def test_prompt_marks_issue_as_untrusted(issue, valid_assessment):

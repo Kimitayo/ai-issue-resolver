@@ -6,6 +6,7 @@ import json
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.common.schemas import Library
+from src.selection.metrics import SelectionLLMMeter
 from src.selection.policy import (
     IssueAssessment,
     precheck_issue,
@@ -106,6 +107,8 @@ class IssueClassifier:
 
             llm = create_llm()
 
+        self.meter = SelectionLLMMeter()
+
         try:
             self.structured_model = llm.with_structured_output(
                 IssueAssessment,
@@ -157,7 +160,11 @@ class IssueClassifier:
         ]
 
         try:
-            response = self.structured_model.invoke(messages)
+            # Executa o Gemini com coleta de tokens
+            response = self.meter.invoke(
+                self.structured_model,
+                messages,
+            )
 
             return IssueAssessment.model_validate(response)
 
