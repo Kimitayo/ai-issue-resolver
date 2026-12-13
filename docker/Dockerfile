@@ -9,7 +9,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     GIT_TERMINAL_PROMPT=0 \
-    PYTHONPATH=/workspace \
+    PYTHONPATH=/workspace:/workspace/src \
+    COLUMNS=10000 \
+    PY_COLORS=0 \
+    NO_COLOR=1 \
+    PYTEST_ADDOPTS="" \
     HOME=/tmp
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -21,7 +25,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip install --no-cache-dir \
         pytest>=8.0 \
         ruff>=0.6 \
-        mypy>=1.11
+        mypy>=1.11 \
+        urllib3>=2.0 \
+        charset-normalizer>=3.0 \
+        idna>=3.0 \
+        certifi \
+        pytest-mock \
+        pytest-httpbin \
+        trustme \
+        PySocks
+
+RUN python -c "import pathlib, site; p = pathlib.Path(site.getsitepackages()[0]) / 'sitecustomize.py'; p.write_text('import os, sys\nsrc = \"/workspace/src\"\nif os.path.isdir(src) and src not in sys.path:\n    sys.path.insert(0, src)\n', encoding='utf-8')"
 
 # Permite operacoes Git em /workspace mesmo quando o container executa com --user <host_uid>:<host_gid>
 RUN git config --system --add safe.directory /workspace && \

@@ -33,6 +33,6 @@ python -m pytest tests/evaluation -v
 
 `tests/evaluation/fake_tools.py` traz `FakeEvaluationTools`, que roda pytest de verdade sobre `fixtures/library` sem Docker (não isola nada; só para a fixture).
 
-## Pendente
+## Status
 
-Integração com o executor real (integrante 2) e com as resoluções reais das três arquiteturas.
+Integrado ao sandbox Docker via `SandboxEnvironmentManager` (`src/environments/adapter.py`) e validado ponta a ponta sobre `psf/requests#7661` com as três arquiteturas (`python -m src.experiment --out results`).

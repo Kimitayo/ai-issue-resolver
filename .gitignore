@@ -23,3 +23,6 @@ private_eval/
 
 # Saídas do experimento (python -m src.experiment)
 results/
+
+# Cache local de repositórios clonados para o experimento
+.cache/

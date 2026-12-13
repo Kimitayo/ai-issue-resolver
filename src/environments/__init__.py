@@ -1,3 +1,9 @@
+from src.environments.adapter import (
+    RepoCache,
+    SandboxEnvironmentManager,
+    SandboxEvaluationTools,
+    SandboxWorkspaceTools,
+)
 from src.environments.backends import (
     build_sandbox_image,
     docker_image_exists,
@@ -22,6 +28,10 @@ __all__ = [
     "EnvironmentInfo",
     "EnvironmentManager",
     "FALLBACK_SANDBOX_IMAGE",
+    "RepoCache",
+    "SandboxEnvironmentManager",
+    "SandboxEvaluationTools",
+    "SandboxWorkspaceTools",
     "build_sandbox_image",
     "docker_image_exists",
     "is_docker_available",
