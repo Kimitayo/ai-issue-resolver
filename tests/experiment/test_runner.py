@@ -91,3 +91,14 @@ def test_slow_candidate_counts_as_budget_exceeded(setup):
             return r.model_copy(update={'metrics': r.metrics.model_copy(update={'latency_seconds': 999})})
     runs = run_experiment([CASE], env, {'workflow': Slow('workflow')}, evaluator, BUDGET, out, 'm')
     assert runs[0].resolution.status == 'budget_exceeded' and runs[0].evaluation.status == 'failed'
+
+
+def test_report_counts_only_generations_of_the_experiment_cases(setup):
+    env, evaluator, resolvers, out = setup
+    other = CASE.model_copy(update={'case_id': 'outro-caso'})
+    failing = IssueEvaluator(evaluator.store, FixedProposer(variant(reproduction_tests={'x::y': 'E'})),
+                             max_generation_attempts=1)
+    with pytest.raises(Exception):
+        failing.generate(other, env.evaluation_tools(env.prepare(other, 'evaluation')))
+    run_experiment([CASE], env, {'workflow': resolvers['workflow']}, evaluator, BUDGET, out, 'm')
+    assert 'outro-caso' not in (out / 'report.md').read_text()

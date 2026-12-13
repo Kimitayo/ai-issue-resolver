@@ -30,6 +30,7 @@ from pydantic import (
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from src.common.config import MAX_FILE_CHARS, MAX_OBSERVATION_CHARS
 from src.common.contracts import WorkspaceTools
 from src.common.schemas import ToolResult
 from src.architectures.multi_agent.state import MultiAgentState
@@ -225,7 +226,7 @@ Sua saída deve obedecer integralmente ao schema de implementação
 
 def _format_tool_result(
     result: ToolResult,
-    max_chars: int = 8000,
+    max_chars: int = MAX_FILE_CHARS,
 ) -> dict[str, Any]:
     """
     Prepara o resultado de uma ferramenta para envio ao modelo
@@ -368,7 +369,7 @@ def create_implementer_node(
 
                 search_results.append({
                     "query": query,
-                    **_format_tool_result(result, max_chars=5000),
+                    **_format_tool_result(result, max_chars=MAX_OBSERVATION_CHARS),
                 })
 
             # Armazena os conteúdos dos arquivos selecionados

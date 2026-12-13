@@ -55,7 +55,7 @@ def test_evaluation_gate():
 
 def test_config(monkeypatch):
     from src.common.config import DEFAULT_BUDGET, DEFAULT_SEED, get_llm_model
-    assert DEFAULT_SEED == 42 and DEFAULT_BUDGET.max_tokens == 40000
+    assert DEFAULT_SEED == 42 and DEFAULT_BUDGET.max_tokens == 200000
     monkeypatch.setenv('LLM_MODEL', 'python')
     with pytest.raises(ValueError):
         get_llm_model()

@@ -18,12 +18,13 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from src.common.config import MAX_FILE_CHARS
 from src.common.contracts import EvaluationTools
 from src.common.schemas import CriterionResult, IssueCase, PrivateTestFile, ResolutionResult, Rubric
 from src.evaluation.generator import Proposal, ProposalRejected
 
 TEST_PATH = 'tests_private/test_issue.py'
-MAX_TOOL_OUTPUT = 8000
+MAX_TOOL_OUTPUT = MAX_FILE_CHARS  # mesmo limite das arquiteturas
 MAX_PATCH_CHARS = 20000
 
 

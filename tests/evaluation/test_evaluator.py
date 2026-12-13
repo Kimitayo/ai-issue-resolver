@@ -241,3 +241,14 @@ def test_security_rules_for_paths():
     assert security_violations(make_patch('pkg/test_core.py', 'a\n', 'b\n'))
     assert security_violations(make_patch('.github/workflows/ci.yml', 'a\n', 'b\n'))
     assert security_violations(make_patch('../x.py', 'a\n', 'b\n'))
+
+
+def test_existing_test_file_may_only_receive_new_lines():
+    old = 'def test_a():\n    assert 1\n'
+    added = make_patch('tests/test_utils.py', old, old + '\n\ndef test_new():\n    assert 2\n')
+    changed = make_patch('tests/test_utils.py', old, 'def test_a():\n    pass\n')
+    deleted = make_patch('tests/test_utils.py', old + 'def test_b():\n    assert 0\n', old)
+    assert security_violations(added) == []
+    assert security_violations(changed) and security_violations(deleted)
+    # harness continua proibido mesmo só acrescentando linhas
+    assert security_violations(make_patch('tests/conftest.py', 'x = 1\n', 'x = 1\ny = 2\n'))

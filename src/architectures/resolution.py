@@ -16,12 +16,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.common.config import MAX_FILE_CHARS, MAX_OBSERVATION_CHARS
 from src.common.contracts import WorkspaceTools
 from src.common.schemas import Architecture, Budget, IssueCase, Metrics, ResolutionResult, ToolResult
 
 LOGGER = logging.getLogger(__name__)
-MAX_OBSERVATION = 6_000
-MAX_SOURCE = 24_000
+MAX_OBSERVATION = MAX_OBSERVATION_CHARS
+MAX_SOURCE = MAX_FILE_CHARS
 MAX_EDITS = 5
 Decision = TypeVar("Decision", bound=BaseModel)
 

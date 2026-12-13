@@ -191,9 +191,11 @@ def run_experiment(
             )
 
     # 5. Consolida geração, arquiteturas, avaliação e seleção
+    # só as gerações dos casos deste experimento (o armazenamento guarda as de rodadas anteriores)
+    case_ids = {case.case_id for case in cases}
     report = render_markdown(
         runs,
-        load_generation_reports(evaluator.store),
+        [g for g in load_generation_reports(evaluator.store) if g.case_id in case_ids],
         model,
         other_stages=other_stages,
     )
