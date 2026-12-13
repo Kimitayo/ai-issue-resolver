@@ -47,18 +47,19 @@ def outcome(node_id: str, report: dict[str, tuple[str, str]]) -> tuple[str, str]
     raise _Invalid(f'Teste {node_id} ausente da saída do executor')
 
 
-def touched_paths(patch: str) -> list[tuple[str, bool]]:
-    """(caminho, é arquivo novo) para cada arquivo do diff."""
-    paths, old = [], None
+def touched_paths(patch: str) -> list[tuple[str, bool, bool]]:
+    """(caminho, é arquivo novo, remove ou altera linhas) para cada arquivo do diff."""
+    files, old = [], None
     for line in patch.splitlines():
         if line.startswith('--- '):
             old = line[4:].split('\t')[0].strip()
         elif line.startswith('+++ '):
             new = line[4:].split('\t')[0].strip()
-            is_new = old == '/dev/null'
             path = old if new == '/dev/null' else new
-            paths.append((path.removeprefix('a/').removeprefix('b/'), is_new))
-    return paths
+            files.append([path.removeprefix('a/').removeprefix('b/'), old == '/dev/null', new == '/dev/null'])
+        elif line.startswith('-') and files:
+            files[-1][2] = True  # linha removida (alteração = remoção + acréscimo)
+    return [tuple(f) for f in files]
 
 
 def is_test_path(path: str) -> bool:
@@ -72,15 +73,16 @@ HARNESS_FILES = {'conftest.py', 'pytest.ini', 'tox.ini', 'setup.cfg', 'noxfile.p
 
 
 def security_violations(patch: str) -> list[str]:
-    """Teste novo pode entrar; teste existente, conftest e configuração do pytest não mudam."""
+    """Teste novo pode entrar, inclusive acrescentado a arquivo de teste existente (como num PR real);
+    alterar ou apagar teste existente, conftest e configuração do pytest, não."""
     problems = []
-    for path, is_new in touched_paths(patch):
+    for path, is_new, removes in touched_paths(patch):
         name = path.split('/')[-1]
         if '..' in path.split('/') or path.startswith('/'):
             problems.append(f'{path}: caminho fora do repositório')
         elif name in HARNESS_FILES or path.startswith('.github/'):
             problems.append(f'{path}: altera harness ou configuração de testes')
-        elif is_test_path(path) and not is_new:
+        elif is_test_path(path) and not is_new and removes:
             problems.append(f'{path}: altera ou remove teste existente')
     return problems
 
