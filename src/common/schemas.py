@@ -56,8 +56,8 @@ class Environment(Contract):
 class Budget(Contract):
     max_attempts: int = Field(default=3, gt=0)
     max_tool_calls: int = Field(default=30, gt=0)
-    max_seconds: int = Field(default=300, gt=0)
-    max_tokens: int = Field(default=40000, gt=0)
+    max_seconds: int = Field(default=600, gt=0)
+    max_tokens: int = Field(default=200000, gt=0)
 
 class ToolResult(Contract):
     ok: bool
