@@ -3,6 +3,7 @@
 Interface do AI Issue Resolver.
 
 Etapas:
+0. Configuração: escolhe o provedor, modelo e API Key da sessão.
 1. Biblioteca: escolhe uma biblioteca cadastrada.
 2. Issues: descobre, classifica e permite selecionar uma issue elegível.
 3. Orquestração: congela a seleção e executa as três arquiteturas.
@@ -30,7 +31,6 @@ if str(PROJECT_ROOT) not in sys.path:
 import streamlit as st
 
 from src.common.config import DEFAULT_BUDGET, DEFAULT_SEED
-from src.common.config import get_llm_identifier
 from src.common.llm import create_llm
 from src.environments.models import DEFAULT_SANDBOX_IMAGE
 from src.selection.catalog import LIBRARIES, get_library
@@ -72,11 +72,46 @@ STATE_DEFAULTS = {
     "last_run_dir": None,
 }
 
+# Configuração de LLM separada do estado do experimento.
+# Assim, "Nova análise" não obriga o usuário a informar a chave novamente.
+LLM_STATE_DEFAULTS = {
+    "llm_configured": False,
+    "llm_provider": None,
+    "llm_model": None,
+    "llm_api_key": None,
+    "llm_base_url": None,
+    "setup_provider": "Google Gemini",
+    "setup_model": "",
+    "setup_api_key": "",
+    "setup_base_url": "",
+}
+
+PROVIDER_OPTIONS = {
+    "Google Gemini": "google",
+    "OpenAI": "openai",
+    "Anthropic": "anthropic",
+    "OpenRouter": "openrouter",
+    "Outro provedor compatível com OpenAI (Groq, DeepSeek etc.)": "openai_compatible",
+    "Ollama (local)": "ollama",
+}
+
+MODEL_PLACEHOLDERS = {
+    "google": "Ex.: gemini-3.5-flash-lite",
+    "openai": "Ex.: identificador do modelo OpenAI",
+    "anthropic": "Ex.: identificador do modelo Anthropic",
+    "openrouter": "Ex.: fornecedor/modelo",
+    "openai_compatible": "Ex.: identificador do modelo no provedor",
+    "ollama": "Ex.: llama3.1",
+}
+
 
 def initialize_state() -> None:
-    for key, value in STATE_DEFAULTS.items():
-        if key not in st.session_state:
-            st.session_state[key] = value.copy() if isinstance(value, list) else value
+    for defaults in (STATE_DEFAULTS, LLM_STATE_DEFAULTS):
+        for key, value in defaults.items():
+            if key not in st.session_state:
+                st.session_state[key] = (
+                    value.copy() if isinstance(value, list) else value
+                )
 
 
 def reset_application() -> None:
@@ -244,6 +279,133 @@ def render_header() -> None:
     """)
 
 
+def reset_setup_credentials() -> None:
+    """Evita reutilizar chave ou endpoint de outro provedor."""
+    st.session_state["setup_api_key"] = ""
+    selected = st.session_state.get("setup_provider")
+    st.session_state["setup_base_url"] = (
+        "http://localhost:11434/v1"
+        if selected == "Ollama (local)"
+        else ""
+    )
+
+
+def render_llm_setup_step() -> None:
+    """Tela inicial para configurar o provedor, o modelo e a credencial."""
+
+    st.title("Configure seu modelo de IA")
+    st.write(
+        "Antes de iniciar o experimento, escolha o provedor, informe o "
+        "identificador do modelo e forneça sua própria credencial."
+    )
+
+    with st.container(border=True):
+        st.markdown("### Provedor")
+        provider_label = st.selectbox(
+            "Onde seu modelo está hospedado?",
+            options=list(PROVIDER_OPTIONS.keys()),
+            key="setup_provider",
+            on_change=reset_setup_credentials,
+        )
+        provider = PROVIDER_OPTIONS[provider_label]
+
+        st.markdown("### Modelo")
+        model = st.text_input(
+            "Identificador do modelo",
+            key="setup_model",
+            placeholder=MODEL_PLACEHOLDERS[provider],
+            help=(
+                "Digite o identificador exatamente como é reconhecido "
+                "pelo provedor escolhido."
+            ),
+        )
+
+        if provider == "ollama":
+            st.info(
+                "O Ollama é executado localmente e normalmente não exige "
+                "uma API Key."
+            )
+            api_key = "ollama"
+            base_url = st.text_input(
+                "Endereço do Ollama",
+                key="setup_base_url",
+                placeholder="http://localhost:11434/v1",
+                help="Endereço da API OpenAI-compatible do Ollama.",
+            ).strip() or "http://localhost:11434/v1"
+
+        else:
+            st.markdown("### Credenciais")
+            api_key = st.text_input(
+                "API Key",
+                key="setup_api_key",
+                type="password",
+                placeholder="Cole aqui sua chave de API",
+                help="A chave não será exibida em texto aberto.",
+            ).strip()
+
+            if provider == "openai_compatible":
+                base_url = st.text_input(
+                    "Base URL do provedor",
+                    key="setup_base_url",
+                    placeholder="Ex.: https://api.groq.com/openai/v1",
+                    help=(
+                        "Informe o endpoint compatível com a API OpenAI. "
+                        "Exemplos: Groq, DeepSeek, LM Studio ou vLLM."
+                    ),
+                ).strip()
+            else:
+                base_url = ""
+
+        st.divider()
+
+        left, right = st.columns([3, 2])
+        with left:
+            st.caption(
+                "A chave fica no estado da sua sessão e não é gravada "
+                "no .env ou em arquivos do projeto."
+            )
+        with right:
+            if st.button(
+                "Salvar configuração e continuar",
+                type="primary",
+                use_container_width=True,
+            ):
+                if not model.strip():
+                    st.error("Informe o identificador do modelo.")
+                    return
+
+                if provider != "ollama" and not api_key:
+                    st.error("Informe a API Key do provedor escolhido.")
+                    return
+
+                if provider == "openai_compatible" and not base_url:
+                    st.error(
+                        "Informe a Base URL do provedor compatível com OpenAI."
+                    )
+                    return
+
+                st.session_state.llm_provider = provider
+                st.session_state.llm_model = model.strip()
+                st.session_state.llm_api_key = api_key
+                st.session_state.llm_base_url = base_url
+                st.session_state.llm_configured = True
+                st.session_state.model_name = (
+                    f"{provider}::{model.strip()}"
+                )
+                st.session_state.current_step = 1
+                st.rerun()
+
+    st.caption(
+        "A conexão será utilizada na primeira classificação ou execução. "
+        "Não fazemos uma chamada de teste automática para evitar consumir "
+        "sua cota antes do experimento."
+    )
+    st.warning(
+        "Se a aplicação estiver hospedada em um servidor, sua chave será "
+        "processada por esse servidor. Utilize somente uma instalação confiável."
+    )
+
+
 # ============================================================
 # SIDEBAR — ETAPAS DO FLUXO
 # ============================================================
@@ -309,9 +471,35 @@ def render_sidebar() -> None:
             st.markdown("**Issues selecionadas**")
             st.caption(", ".join(numbers))
 
+        if st.session_state.llm_configured:
+            st.markdown("**Provedor configurado**")
+            st.caption(st.session_state.llm_provider)
+            st.markdown("**Modelo configurado**")
+            st.caption(st.session_state.llm_model)
+
         if st.session_state.model_name:
-            st.markdown("**Modelo**")
+            st.markdown("**Modelo do experimento**")
             st.caption(st.session_state.model_name)
+
+        if st.button(
+            "Alterar provedor / modelo",
+            key="change_llm_configuration",
+            use_container_width=True,
+        ):
+            # A troca de modelo inicia um novo experimento para evitar
+            # misturar métricas produzidas por provedores diferentes.
+            for key, value in STATE_DEFAULTS.items():
+                st.session_state[key] = (
+                    value.copy() if isinstance(value, list) else value
+                )
+            st.session_state.llm_configured = False
+            st.session_state.llm_provider = None
+            st.session_state.llm_model = None
+            st.session_state.llm_api_key = None
+            st.session_state.llm_base_url = None
+            st.session_state.setup_api_key = ""
+            st.session_state.current_step = 1
+            st.rerun()
 
         st.divider()
         st.caption("As três arquiteturas recebem o mesmo caso e orçamento.")
@@ -369,11 +557,19 @@ def run_discovery(library_name: str, seed: int, max_issues: int) -> None:
     clear_discovery_data()
 
     library = get_library(library_name)
-    model_name = get_llm_identifier()
+    model_name = (
+        f"{st.session_state.llm_provider}::"
+        f"{st.session_state.llm_model}"
+    )
 
     with st.spinner("Consultando o GitHub e classificando as issues..."):
         started = time.perf_counter()
-        llm = create_llm()
+        llm = create_llm(
+            provider=st.session_state.llm_provider,
+            model=st.session_state.llm_model,
+            api_key=st.session_state.llm_api_key,
+            base_url=st.session_state.llm_base_url,
+        )
         classifier = IssueClassifier(llm)
         github_client = GitHubClient(token=os.getenv("GITHUB_TOKEN"))
 
@@ -779,6 +975,13 @@ def execute_benchmark(
     environment["PYTHONUNBUFFERED"] = "1"
     environment["PYTHONIOENCODING"] = "utf-8"
 
+    # As credenciais são passadas somente ao subprocesso deste usuário.
+    # Não alteramos os.environ global do servidor Streamlit.
+    environment["LLM_PROVIDER"] = st.session_state.llm_provider
+    environment["LLM_MODEL"] = st.session_state.llm_model
+    environment["LLM_API_KEY"] = st.session_state.llm_api_key or ""
+    environment["LLM_BASE_URL"] = st.session_state.llm_base_url or ""
+
     logs: list[str] = []
     log_placeholder = st.empty()
 
@@ -1067,8 +1270,22 @@ def main() -> None:
     load_dotenv(PROJECT_ROOT / ".env")
     initialize_state()
     apply_design()
-    render_sidebar()
+
+    if st.session_state.llm_configured:
+        render_sidebar()
+    else:
+        # A primeira tela usa o mesmo tema, mas ainda não mostra as etapas.
+        render_html(
+            "<style>"
+            "[data-testid='stSidebar'] { display: none !important; }"
+            "</style>"
+        )
+
     render_header()
+
+    if not st.session_state.llm_configured:
+        render_llm_setup_step()
+        return
 
     step = st.session_state.current_step
 
