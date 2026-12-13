@@ -5,3 +5,4 @@ langgraph==1.2.25
 langchain-google-genai==4.6.0
 a2a-sdk[fastapi]==1.4.1
 uvicorn==0.56.0
+streamlit==1.68.0

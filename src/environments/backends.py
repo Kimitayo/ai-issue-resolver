@@ -48,18 +48,35 @@ def resolve_docker_dockerfile(explicit_path: Path | str | None = None) -> Path:
     return candidate
 
 
+
 def is_docker_available() -> bool:
-    """Verifica se o binário `docker` existe e se o daemon responde."""
+    """Verifica se o binário docker existe e se o daemon responde"""
+
+    # Verifica se o Docker está instalado
     if shutil.which("docker") is None:
         return False
-    probe = subprocess.run(
-        ["docker", "info"],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
-    return probe.returncode == 0
+
+    try:
+        # Consulta o Docker Engine com tempo maior para inicialização no Windows
+        probe = subprocess.run(
+            ["docker", "info"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+        # Confirma que o daemon respondeu corretamente
+        return probe.returncode == 0
+
+    except subprocess.TimeoutExpired:
+        # Evita interromper a coleta dos testes por demora do Docker
+        return False
+
+    except OSError:
+        # Trata problemas de comunicação com o executável Docker
+        return False
+
 
 
 def docker_image_exists(image: str) -> bool:
