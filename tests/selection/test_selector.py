@@ -120,6 +120,9 @@ def valid_assessments(valid_issues):
     }
 
 
+
+"""Monta o seletor com dependências simuladas"""
+
 def build_selector(
     issues,
     assessments,
@@ -128,9 +131,13 @@ def build_selector(
 ):
     """Monta o seletor com dependências simuladas"""
 
+    # Usa o SHA padrão somente quando nenhum mapa foi informado
+    if sha_by_ref is None:
+        sha_by_ref = {"v2.34.2": SHA}
+
     github = FakeGitHubClient(
         issues=issues,
-        sha_by_ref=sha_by_ref or {"v2.34.2": SHA},
+        sha_by_ref=sha_by_ref,
         list_error=kwargs.get("list_error"),
         ref_errors=kwargs.get("ref_errors"),
     )
@@ -147,6 +154,7 @@ def build_selector(
     )
 
     return selector, github, classifier
+
 
 
 def test_select_returns_selection_result(
@@ -294,6 +302,9 @@ def test_select_handles_classifier_error(valid_issues):
     assert "Gemini indisponível" in result.message
 
 
+
+"""Verifica rejeição de issue sem commit resolvível"""
+
 def test_select_rejects_unresolvable_commit():
     """Verifica rejeição de issue sem commit resolvível"""
 
@@ -303,6 +314,7 @@ def test_select_rejects_unresolvable_commit():
     selector, _, _ = build_selector(
         [issue],
         {10: assessment},
+        sha_by_ref={},
     )
 
     result = selector.select(REQUESTS_LIBRARY, seed=42)
@@ -310,6 +322,10 @@ def test_select_rejects_unresolvable_commit():
     assert result.status == "no_eligible_issue"
     assert result.case is None
 
+
+
+
+"""Verifica erro da API durante a resolução do commit"""
 
 def test_select_handles_commit_api_error():
     """Verifica erro da API durante a resolução do commit"""
@@ -320,6 +336,7 @@ def test_select_handles_commit_api_error():
     selector, _, _ = build_selector(
         [issue],
         {10: assessment},
+        sha_by_ref={},
         ref_errors={
             "v2.34.2": GitHubAPIError(
                 "Rate limit exceeded",
@@ -332,6 +349,7 @@ def test_select_handles_commit_api_error():
 
     assert result.status == "error"
     assert "commit" in result.message.lower()
+
 
 
 def test_select_respects_classification_limit(
