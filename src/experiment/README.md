@@ -20,7 +20,7 @@ Procure por `PLACEHOLDER(integrante N)` no código.
 
 - [ ] **Integrante 1 · seleção:** em `__main__.py`, trocar a fixture `fixtures/issue.json` pela lista congelada do `Selector.select(library, DEFAULT_SEED)`. Mandar também latência e tokens da seleção, que entram em `stage_costs(..., other_stages={'seleção': [...]})`.
 - [ ] **Integrante 2 · ambiente:** em `__main__.py`, trocar `FixtureEnvironmentManager` pelo `EnvironmentManager` real. Requisitos da avaliação: `run_tests` e `run_private_tests` com o texto do `pytest -rA`, `COLUMNS` largo e `exit_code` preenchido; testes privados fora da área editável; `private_eval/` fora dos contêineres dos resolvedores; `tools()` só com as 6 ferramentas públicas; timeout de verdade (hoje o tempo só é checado depois que o resolver termina).
-- [ ] **Integrante 3 · workflow e agente único:** em `__main__.py`, acrescentar `'workflow'` e `'single_agent'` ao dicionário `resolvers`, com o mesmo `llm`. Devolver `ResolutionResult` com tokens reais e `cost_usd=None` (o custo é calculado na consolidação).
+- [x] **Integrante 3 · workflow e agente único:** incluídos com o mesmo Gemini. Veja [arquiteturas e demo](../architectures/README.md).
 - [x] **Integrante 4 · multiagente:** já ligado. Achado da primeira execução real, abaixo.
 - [x] **Integrante 5 · avaliação:** gerador e juiz Gemini, avaliador e métricas.
 
