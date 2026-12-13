@@ -1,0 +1,18 @@
+{
+  "repository": "psf/requests",
+  "seed": 42,
+  "selection_status": "selected",
+  "selected_issue_number": 7661,
+  "model": "gemini-3.8-flash",
+  "latency_seconds": 493.6271199999901,
+  "input_tokens": 13602,
+  "output_tokens": 7378,
+  "model_calls": 10,
+  "input_price_per_1m_usd": 0.75,
+  "output_price_per_1m_usd": 3.75,
+  "cost_usd": 0.037869,
+  "cost_status": "calculated",
+  "pricing_error": "",
+  "selection_message": "Issue #7661 selecionada entre 7 candidatas elegíveis",
+  "recorded_at_utc": "2026-12-13T17:23:51.189299Z"
+}

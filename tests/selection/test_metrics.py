@@ -11,6 +11,14 @@ from src.selection.metrics import (
     save_selection_metrics,
 )
 
+from datetime import datetime, timezone
+
+from src.selection.metrics import SelectionMetrics
+
+from datetime import datetime, timezone
+
+from src.selection.metrics import SelectionMetrics
+
 
 def test_meter_counts_model_calls():
     """Verifica contagem de chamadas ao modelo"""
@@ -190,3 +198,8 @@ def test_saves_metrics_to_json(tmp_path):
     assert saved["selected_issue_number"] == 7651
     assert saved["seed"] == 42
     assert saved["model_calls"] == 2
+
+
+
+
+
