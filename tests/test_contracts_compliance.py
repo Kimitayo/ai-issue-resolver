@@ -4,6 +4,11 @@ import importlib
 import inspect
 from typing import Protocol, get_type_hints
 
+from src.environments.adapter import (
+    SandboxEnvironmentManager,
+    SandboxEvaluationTools,
+    SandboxWorkspaceTools,
+)
 from src.environments.manager import EnvironmentManager
 from src.tools.mock_tools import MockTools
 from src.tools.workspace_tools import WorkspaceTools
@@ -48,8 +53,9 @@ def test_alignment_with_repo_contracts_if_present() -> None:
         return
 
     protocol_map = {
-        "EnvironmentManager": EnvironmentManager,
-        "WorkspaceTools": WorkspaceTools,
+        "EnvironmentManager": SandboxEnvironmentManager,
+        "WorkspaceTools": SandboxWorkspaceTools,
+        "EvaluationTools": SandboxEvaluationTools,
     }
 
     for contract_name, concrete_cls in protocol_map.items():
