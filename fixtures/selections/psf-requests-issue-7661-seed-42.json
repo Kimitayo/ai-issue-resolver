@@ -1,0 +1,39 @@
+{
+  "library": {
+    "python_version": "3.12",
+    "repository": "psf/requests",
+    "test_command": [
+      "python",
+      "-m",
+      "pytest",
+      "-q",
+      "tests"
+    ]
+  },
+  "schema_version": 1,
+  "selection": {
+    "case": {
+      "base_commit": "6e83187b8feb273ed4c6cdab5efd8d54901dfab3",
+      "case_id": "psf-requests-issue-7661",
+      "description": "When `HTTPDigestAuth.handle_401()` handles a `401` response whose `WWW-Authenticate` header is for a non-Digest scheme (such as `Basic`) whose parameter values happen to contain the substring `\"digest\"` (for example `Basic realm=\"my-digest-service\"`), it falsely enters the Digest branch and raises an unhandled `KeyError('realm')`.\n\n## Expected Result\n\n`HTTPDigestAuth.handle_401()` should only attempt Digest authentication when the `WWW-Authenticate` header actually contains a `Digest` authentication scheme challenge (and should safely return the response without crashing if required challenge fields such as `realm` or `nonce` are absent).\n\n## Actual Result\n\n`HTTPDigestAuth.handle_401()` checks `\"digest\" in s_auth.lower()` (`src/requests/auth.py:293`), matches `\"digest\"` inside the `Basic` realm value, parses `{'Basic realm': 'my-digest-service'}` via `parse_dict_header`, and crashes in `build_digest_header()` (`src/requests/auth.py:162`) with an unhandled `KeyError: 'realm'`.\n\n## Reproduction Steps\n\n```python\nimport requests\nfrom requests.auth import HTTPDigestAuth\n\nauth = HTTPDigestAuth(\"alice\", \"secret\")\nreq = requests.Request(\"GET\", \"http://example.com/api\", auth=auth).prepare()\n\nresp = requests.Response()\nresp.status_code = 401\nresp.headers[\"WWW-Authenticate\"] = 'Basic realm=\"my-digest-service\"'\nresp.request = req\nresp._content = b\"\"\nresp._content_consumed = True\n\nauth.handle_401(resp)\n```\n\nTraceback:\n\n```text\nTraceback (most recent call last):\n  File \"repro.py\", line 14, in <module>\n    auth.handle_401(resp)\n  File \".../requests/auth.py\", line 307, in handle_401\n    _digest_auth = self.build_digest_header(\n  File \".../requests/auth.py\", line 162, in build_digest_header\n    realm = self._thread_local.chal[\"realm\"]\nKeyError: 'realm'\n```\n\n## System Information\n\n```json\n{\n  \"chardet\": {\n    \"version\": null\n  },\n  \"charset_normalizer\": {\n    \"version\": \"3.5.2\"\n  },\n  \"cryptography\": {\n    \"version\": \"\"\n  },\n  \"idna\": {\n    \"version\": \"3.21\"\n  },\n  \"implementation\": {\n    \"name\": \"CPython\",\n    \"version\": \"3.10.11\"\n  },\n  \"platform\": {\n    \"release\": \"10\",\n    \"system\": \"Windows\"\n  },\n  \"pyOpenSSL\": {\n    \"openssl_version\": \"\",\n    \"version\": null\n  },\n  \"requests\": {\n    \"version\": \"2.34.2\"\n  },\n  \"system_ssl\": {\n    \"version\": \"1010114f\"\n  },\n  \"urllib3\": {\n    \"version\": \"2.8.0\"\n  },\n  \"using_charset_normalizer\": true,\n  \"using_pyopenssl\": false\n}\n```\n",
+      "issue_number": 7661,
+      "python_version": "3.12",
+      "repository": "psf/requests",
+      "seed": 42,
+      "selection_reason": "A issue relata um erro onde HTTPDigestAuth.handle_401 faz uma checagem de substring inadequada no header WWW-Authenticate, disparando KeyError indevidamente em esquemas que contêm a palavra digest nos parâmetros. Contém passos de reprodução completos em código isolado, escopo restrito a requests/auth.py e versão explicitamente listada nas informações do sistema.",
+      "title": "HTTPDigestAuth.handle_401 raises unhandled KeyError(realm) when a non-Digest WWW-Authenticate header contains digest"
+    },
+    "eligible_issue_numbers": [
+      7651,
+      7652,
+      7653,
+      7657,
+      7659,
+      7661,
+      7662
+    ],
+    "message": "Issue #7661 selecionada entre 7 candidatas elegíveis",
+    "seed": 42,
+    "status": "selected"
+  }
+}

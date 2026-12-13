@@ -1,8 +1,11 @@
-"""Roda o experimento: python -m src.experiment [--out results]
 
-Executa as três arquiteturas e a avaliação independente (gerador e juiz Gemini).
-Placeholders marcados com PLACEHOLDER(integrante N); ver src/experiment/README.md.
+"""Executa o experimento com a issue e as métricas congeladas.
+
+Utiliza o snapshot do Issue Selector e seu arquivo de métricas.
+Executa Workflow, Single Agent e Multi-Agent sobre o mesmo caso.
+Mantém o ambiente de fixture até a integração do integrante 2.
 """
+
 import argparse
 import tempfile
 from pathlib import Path
@@ -14,37 +17,200 @@ from src.architectures.single_agent import SingleAgentResolver
 from src.architectures.workflow import WorkflowResolver
 from src.common.config import DEFAULT_BUDGET, get_llm_model
 from src.common.llm import create_llm
-from src.common.schemas import IssueCase
 from src.evaluation.agents import GeminiJudge, GeminiProposer
 from src.evaluation.evaluator import IssueEvaluator
 from src.evaluation.store import ArtifactStore
 from src.experiment.placeholders import FixtureEnvironmentManager
 from src.experiment.runner import run_experiment
+from src.selection.metrics import SelectionMetrics
+from src.selection.snapshot import load_selection_snapshot
+
+
+DEFAULT_SNAPSHOT = (
+    Path("fixtures")
+    / "selections"
+    / "psf-requests-issue-7661-seed-42.json"
+)
+
+DEFAULT_SELECTION_METRICS = (
+    Path("fixtures")
+    / "selections"
+    / "psf-requests-issue-7661-seed-42-metrics.json"
+)
+
+
+def load_selection_metrics(
+    path: Path,
+    case,
+    model: str,
+) -> SelectionMetrics:
+    """Carrega e valida as métricas da seleção congelada."""
+
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Arquivo de métricas não encontrado: {path}"
+        )
+
+    metrics = SelectionMetrics.model_validate_json(
+        path.read_text(encoding="utf-8")
+    )
+
+    if metrics.selection_status != "selected":
+        raise ValueError(
+            "As métricas não representam uma seleção concluída"
+        )
+
+    if metrics.repository != case.repository:
+        raise ValueError(
+            "O repositório das métricas difere do snapshot"
+        )
+
+    if metrics.selected_issue_number != case.issue_number:
+        raise ValueError(
+            "A issue das métricas difere do snapshot"
+        )
+
+    if metrics.seed != case.seed:
+        raise ValueError(
+            "A seed das métricas difere do snapshot"
+        )
+
+    if metrics.model != model:
+        raise ValueError(
+            f"O modelo da seleção ({metrics.model}) "
+            f"difere do modelo do experimento ({model})"
+        )
+
+    return metrics
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--out', type=Path, default=Path('results'))
+    """Monta e executa o experimento completo."""
+
+    parser = argparse.ArgumentParser(
+        description="Executa o experimento de resolução de issues"
+    )
+
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=Path("results"),
+        help="Diretório para salvar os resultados",
+    )
+
+    parser.add_argument(
+        "--snapshot",
+        type=Path,
+        default=DEFAULT_SNAPSHOT,
+        help="Arquivo JSON da issue selecionada",
+    )
+
+    parser.add_argument(
+        "--selection-metrics",
+        type=Path,
+        default=DEFAULT_SELECTION_METRICS,
+        help="Arquivo JSON das métricas da seleção",
+    )
+
     args = parser.parse_args()
+
+    # Carrega as variáveis de ambiente
     load_dotenv()
-    model, llm = get_llm_model(), create_llm()
 
-    # PLACEHOLDER(integrante 1): trocar pela lista congelada do Selector.select(library, DEFAULT_SEED)
-    cases = [IssueCase.model_validate_json(Path('fixtures/issue.json').read_text())]
+    # 1. Carrega o snapshot congelado
+    if not args.snapshot.exists():
+        raise FileNotFoundError(
+            f"Snapshot não encontrado: {args.snapshot}"
+        )
 
+    snapshot = load_selection_snapshot(args.snapshot)
+    case = snapshot.selection.case
+
+    if case is None:
+        raise ValueError(
+            "O snapshot não contém uma issue selecionada"
+        )
+
+    # 2. Recupera o modelo configurado
+    model = get_llm_model()
+
+    # 3. Carrega e valida as métricas da seleção
+    selection_metrics = load_selection_metrics(
+        args.selection_metrics,
+        case,
+        model,
+    )
+
+    print("\n========== CASO DO EXPERIMENTO ==========")
+    print(f"Repositório: {case.repository}")
+    print(f"Issue: #{case.issue_number}")
+    print(f"Título: {case.title}")
+    print(f"Commit SHA: {case.base_commit}")
+    print(f"Python: {case.python_version}")
+    print(f"Seed: {case.seed}")
+
+    print("\n========== MÉTRICAS DA SELEÇÃO ==========")
+    print(f"Modelo: {selection_metrics.model}")
+    print(f"Chamadas ao modelo: {selection_metrics.model_calls}")
+    print(f"Tokens de entrada: {selection_metrics.input_tokens}")
+    print(f"Tokens de saída: {selection_metrics.output_tokens}")
+    print(f"Latência: {selection_metrics.latency_seconds:.2f} s")
+    print(f"Status do custo: {selection_metrics.cost_status}")
+
+    if selection_metrics.cost_usd is not None:
+        print(
+            f"Custo da seleção: "
+            f"US$ {selection_metrics.cost_usd:.8f}"
+        )
+    else:
+        print(
+            "Custo da seleção indisponível; "
+            "o total também poderá ficar indisponível."
+        )
+
+    # 4. Inicializa o LLM
+    llm = create_llm()
+
+    # 5. Inicializa as três arquiteturas
     resolvers = {
-        'workflow': WorkflowResolver(llm=llm),
-        'single_agent': SingleAgentResolver(llm=llm),
-        'multi_agent': MultiAgentResolver(llm=llm),
+        "workflow": WorkflowResolver(llm=llm),
+        "single_agent": SingleAgentResolver(llm=llm),
+        "multi_agent": MultiAgentResolver(llm=llm),
     }
 
-    evaluator = IssueEvaluator(ArtifactStore(), GeminiProposer(llm), judge=GeminiJudge(llm))
+    # 6. Inicializa o avaliador independente
+    evaluator = IssueEvaluator(
+        ArtifactStore(),
+        GeminiProposer(llm),
+        judge=GeminiJudge(llm),
+    )
+
+    # 7. Converte as métricas da seleção em uma etapa adicional
+    other_stages = {
+        "seleção de issue": [selection_metrics],
+    }
+
     with tempfile.TemporaryDirectory() as tmp:
-        # PLACEHOLDER(integrante 2): trocar pelo EnvironmentManager real (Docker, sem rede)
+
+        # PLACEHOLDER(integrante 2):
+        # substituir pelo EnvironmentManager real com Docker e isolamento.
+
         env = FixtureEnvironmentManager(Path(tmp))
-        run_experiment(cases, env, resolvers, evaluator, DEFAULT_BUDGET, args.out, model)
-    print(f'Relatório em {args.out / "report.md"}')
+
+        # 8. Executa o experimento
+        run_experiment(
+            cases=[case],
+            env=env,
+            resolvers=resolvers,
+            evaluator=evaluator,
+            budget=DEFAULT_BUDGET,
+            out_dir=args.out,
+            model=model,
+            other_stages=other_stages,
+        )
+
+    print(f"\nRelatório: {args.out / 'report.md'}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
