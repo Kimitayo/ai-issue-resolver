@@ -18,6 +18,14 @@ from src.selection.classifier import (
     IssueClassifierError,
 )
 
+from src.selection.policy import (
+    IssueAssessment,
+    assess_eligibility,
+    precheck_issue,
+)
+
+from src.selection.selector import IssueSelector
+
 
 __all__ = [
     "LIBRARIES",
@@ -28,4 +36,8 @@ __all__ = [
     "GitHubClient",
     "IssueClassifier",
     "IssueClassifierError",
+    "IssueAssessment",
+    "assess_eligibility",
+    "precheck_issue",
+    "IssueSelector",
 ]
