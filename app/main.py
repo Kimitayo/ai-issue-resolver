@@ -1,160 +1,715 @@
 
 """
-Interface principal do AI Issue Resolver
+Interface do AI Issue Resolver.
 
-Responsabilidades
-- Exibir a issue congelada pelo seletor
-- Apresentar as métricas da seleção
-- Configurar o orçamento do experimento
-- Executar as três arquiteturas usando o Docker
-- Exibir os relatórios produzidos pelo benchmark
+Etapas:
+1. Biblioteca: escolhe uma biblioteca cadastrada.
+2. Issues: descobre, classifica e permite selecionar uma issue elegível.
+3. Orquestração: congela a seleção e executa as três arquiteturas.
+4. Resultados: exibe o relatório comparativo do benchmark.
+
+A interface utiliza os serviços e contratos existentes em src/.
 """
+
+from __future__ import annotations
 
 import os
 import shutil
 import subprocess
 import sys
-
+import time
 from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Define a raiz do projeto para permitir os imports internos
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import streamlit as st
 
+from src.common.config import DEFAULT_BUDGET, DEFAULT_SEED, get_llm_model
+from src.common.llm import create_llm
 from src.environments.models import DEFAULT_SANDBOX_IMAGE
-from src.selection.metrics import SelectionMetrics
-from src.selection.snapshot import load_selection_snapshot
+from src.selection.catalog import LIBRARIES, get_library
+from src.selection.classifier import IssueClassifier
+from src.selection.github_client import GitHubClient
+from src.selection.metrics import build_selection_metrics, save_selection_metrics
+from src.selection.selector import IssueSelector
+from src.selection.snapshot import save_selection_snapshot
 
 
-# Configura os diretórios utilizados pela aplicação
-FIXTURES_DIR = PROJECT_ROOT / "fixtures" / "selections"
-SELECTIONS_DIR = PROJECT_ROOT / "results" / "selections"
+# ============================================================
+# CONFIGURAÇÕES
+# ============================================================
+
 RESULTS_DIR = PROJECT_ROOT / "results"
+SELECTIONS_DIR = RESULTS_DIR / "selections"
+STREAMLIT_RESULTS_DIR = RESULTS_DIR / "streamlit"
+MAX_GENERATION_ATTEMPTS = 6
+
+STATE_DEFAULTS = {
+    "current_step": 1,
+    "library_name": None,
+    "seed": DEFAULT_SEED,
+    "max_issues_to_classify": 50,
+    "model_name": None,
+    "selector": None,
+    "discovery": None,
+    "discovery_elapsed": None,
+    "discovery_input_tokens": None,
+    "discovery_output_tokens": None,
+    "discovery_model_calls": 0,
+    "selection": None,
+    "selections": [],
+    "selected_candidates": [],
+    "extra_case_paths": [],
+    "selection_metrics": None,
+    "snapshot_path": None,
+    "selection_metrics_path": None,
+    "last_run_dir": None,
+}
 
 
-def discover_snapshots() -> tuple[list[dict], list[str]]:
-    """Localiza snapshots válidos e suas métricas correspondentes"""
+def initialize_state() -> None:
+    for key, value in STATE_DEFAULTS.items():
+        if key not in st.session_state:
+            st.session_state[key] = value.copy() if isinstance(value, list) else value
 
-    snapshots = []
-    errors = []
 
-    directories = [
-        FIXTURES_DIR,
-        SELECTIONS_DIR,
+def reset_application() -> None:
+    for key, value in STATE_DEFAULTS.items():
+        st.session_state[key] = value.copy() if isinstance(value, list) else value
+    st.session_state.pop("issue_choices", None)
+    st.rerun()
+
+
+def clear_discovery_data() -> None:
+    """Descarta dados de uma descoberta anterior antes de iniciar outra."""
+    keys = (
+        "selector", "discovery", "discovery_elapsed",
+        "discovery_input_tokens", "discovery_output_tokens",
+        "discovery_model_calls", "selection", "selection_metrics",
+        "snapshot_path", "selection_metrics_path", "last_run_dir",
+    )
+    for key in keys:
+        st.session_state[key] = None
+
+    st.session_state.selections = []
+    st.session_state.selected_candidates = []
+    st.session_state.extra_case_paths = []
+    st.session_state.pop("issue_choices", None)
+
+
+def render_html(content: str) -> None:
+    """Renderiza HTML diretamente para evitar interpretação Markdown."""
+    markup = content.strip()
+    if hasattr(st, "html"):
+        st.html(markup)
+    else:
+        st.markdown(markup, unsafe_allow_html=True)
+
+
+# ============================================================
+# DESIGN
+# ============================================================
+
+def apply_design() -> None:
+    css = """
+    <style>
+    :root {
+        --navy:#0B1E2D; --sidebar:#081824; --card:#142D40;
+        --teal:#62C6B6; --teal-light:#85DACA;
+        --white:#F5F7F8; --muted:#A9BAC6;
+        --border:rgba(255,255,255,.11);
+    }
+
+    html,body,.stApp,[data-testid="stAppViewContainer"],
+    [data-testid="stMain"] { background:var(--navy)!important; color:var(--white); }
+
+    header[data-testid="stHeader"] { background:var(--navy)!important; }
+
+    .block-container {
+        width:100%!important; max-width:100%!important;
+        padding:32px clamp(20px,4vw,64px) 48px!important;
+        margin:0!important; background:transparent!important;
+    }
+
+    [data-testid="stSidebar"] {
+        background:linear-gradient(180deg,#081824,#0D2434)!important;
+        border-right:1px solid var(--border); min-width:275px;
+    }
+    [data-testid="stSidebar"]>div:first-child { padding-top:1.5rem; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:var(--muted); }
+    [data-testid="stSidebar"] [data-testid="stButton"] button {
+        width:100%; min-height:45px; text-align:left;
+        border-radius:10px; font-weight:650;
+        border:1px solid rgba(255,255,255,.08);
+        background:rgba(255,255,255,.035); color:#DCE5E9;
+    }
+    [data-testid="stSidebar"] [data-testid="stButton"] button[kind="primary"] {
+        background:rgba(98,198,182,.16)!important;
+        color:var(--teal-light)!important; border:1px solid var(--teal)!important;
+    }
+
+    h1,h2,h3,h4 { color:var(--white)!important; letter-spacing:-.4px; }
+    .stMarkdown p { color:#C2CED7; line-height:1.7; }
+    [data-testid="stCaptionContainer"] { color:var(--muted)!important; }
+    label { color:#DCE5E9!important; font-weight:550!important; }
+
+    .hero-top {
+        display:flex; justify-content:space-between; align-items:center; gap:18px;
+        padding-bottom:22px; margin-bottom:22px;
+        border-bottom:1px solid var(--border);
+    }
+    .hero-brand { display:flex; align-items:center; gap:15px; }
+    .brand-mark {
+        width:52px; height:52px; display:flex; align-items:center;
+        justify-content:center; border-radius:15px;
+        background:linear-gradient(135deg,var(--teal),#B6D8C5);
+        color:var(--navy); font-size:20px; font-weight:850;
+    }
+    .hero-kicker {
+        color:var(--teal); font-size:10px; font-weight:800;
+        letter-spacing:2px; margin-bottom:5px;
+    }
+    .hero-title { color:var(--white); font-size:27px; font-weight:780; }
+    .hero-status {
+        display:flex; align-items:center; gap:8px; padding:9px 13px;
+        border:1px solid rgba(98,198,182,.25); border-radius:30px;
+        background:rgba(98,198,182,.08); color:var(--teal);
+        font-size:9px; font-weight:750; letter-spacing:1px;
+    }
+    .status-dot {
+        width:8px; height:8px; border-radius:50%; background:var(--teal);
+        box-shadow:0 0 10px rgba(98,198,182,.7);
+    }
+    .hero-description { max-width:900px; color:#AFC0CB; line-height:1.8; margin-bottom:28px; }
+
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background:rgba(255,255,255,.035)!important;
+        border:1px solid var(--border)!important; border-radius:14px!important;
+    }
+    [data-testid="stMetric"] {
+        background:linear-gradient(145deg,#18364A,#142D40);
+        border:1px solid rgba(255,255,255,.08); padding:15px; border-radius:12px;
+    }
+    [data-testid="stMetricLabel"] { color:var(--muted)!important; }
+    [data-testid="stMetricValue"] { color:var(--teal)!important; font-weight:750; }
+
+    .stSelectbox [data-baseweb="select"]>div,
+    [data-testid="stNumberInput"] input,
+    [data-testid="stTextInput"] input {
+        background:#142D40!important; border:1px solid #365063!important;
+        border-radius:9px!important; color:var(--white)!important;
+    }
+    [data-testid="stButton"] button { min-height:43px; border-radius:9px; font-weight:650; }
+    [data-testid="stButton"] button[kind="primary"] {
+        background:var(--teal)!important; color:#09202A!important; border:none!important;
+    }
+    [data-testid="stButton"] button[kind="primary"]:hover { background:var(--teal-light)!important; }
+    [data-testid="stExpander"] { background:rgba(255,255,255,.025); border:1px solid var(--border); border-radius:11px; }
+    a { color:var(--teal)!important; }
+    hr { border-color:var(--border)!important; }
+
+    @media(max-width:700px) {
+        .block-container { padding:22px 15px 32px!important; }
+        .hero-title { font-size:22px; }
+        .hero-status { display:none; }
+    }
+    </style>
+    """
+    render_html(css)
+
+
+def render_header() -> None:
+    render_html("""
+    <div class="hero-top">
+      <div class="hero-brand">
+        <div class="brand-mark">AI</div>
+        <div>
+          <div class="hero-kicker">AGENTIC AI · ISSUE RESOLUTION</div>
+          <div class="hero-title">AI Issue Resolver</div>
+        </div>
+      </div>
+      <div class="hero-status"><span class="status-dot"></span>EXPERIMENT WORKSPACE</div>
+    </div>
+    <div class="hero-description">
+      Plataforma experimental para <strong>identificação, análise e resolução
+      de bugs reais em bibliotecas Python</strong>, comparando Workflow,
+      Single Agent e Multi-Agent.
+    </div>
+    """)
+
+
+# ============================================================
+# SIDEBAR — ETAPAS DO FLUXO
+# ============================================================
+
+def step_available(step: int) -> bool:
+    if step == 1:
+        return True
+    if step == 2:
+        return st.session_state.discovery is not None
+    if step == 3:
+        return (
+            st.session_state.selection is not None
+            and st.session_state.snapshot_path is not None
+            and st.session_state.selection_metrics_path is not None
+        )
+    if step == 4:
+        run_dir = st.session_state.last_run_dir
+        return bool(run_dir and (Path(run_dir) / "report.md").exists())
+    return False
+
+
+def render_sidebar() -> None:
+    current = st.session_state.current_step
+    steps = [
+        (1, "Biblioteca", "Escolha do repositório"),
+        (2, "Issues", "Análise e seleção"),
+        (3, "Orquestração", "Execução das arquiteturas"),
+        (4, "Resultados", "Relatório comparativo"),
     ]
 
-    discovered_paths = set()
+    with st.sidebar:
+        st.markdown("## AI Issue Resolver")
+        st.caption("Ambiente de experimentação agêntica")
+        st.divider()
+        st.markdown("#### ETAPAS DO EXPERIMENTO")
 
-    # Procura snapshots nos diretórios conhecidos
-    for directory in directories:
-
-        if not directory.exists():
-            continue
-
-        for path in directory.glob("*.json"):
-
-            # Ignora arquivos que armazenam somente métricas
-            if path.name.endswith("-metrics.json"):
-                continue
-
-            if path.resolve() in discovered_paths:
-                continue
-
-            discovered_paths.add(path.resolve())
-
-            # Localiza o arquivo de métricas correspondente
-            metrics_path = path.with_name(
-                f"{path.stem}-metrics.json"
+        for number, label, description in steps:
+            available = step_available(number)
+            marker = "✓" if number < current and available else (
+                "●" if number == current else "○"
             )
+            if st.button(
+                f"{marker}   {number:02d}  ·  {label}",
+                key=f"sidebar_step_{number}",
+                type="primary" if number == current else "secondary",
+                disabled=not available,
+                use_container_width=True,
+            ):
+                st.session_state.current_step = number
+                st.rerun()
+            st.caption(description)
 
-            if not metrics_path.exists():
-                errors.append(
-                    f"Métricas ausentes para {path.name}"
-                )
-                continue
+        st.divider()
+        if st.session_state.library_name:
+            st.markdown("**Biblioteca atual**")
+            st.caption(LIBRARIES[st.session_state.library_name].repository)
 
-            try:
-                # Valida o snapshot usando o schema do projeto
-                snapshot = load_selection_snapshot(path)
+        if st.session_state.selections:
+            numbers = [
+                f"#{item.case.issue_number}"
+                for item in st.session_state.selections
+            ]
+            st.markdown("**Issues selecionadas**")
+            st.caption(", ".join(numbers))
 
-                # Valida as métricas da seleção
-                metrics = SelectionMetrics.model_validate_json(
-                    metrics_path.read_text(encoding="utf-8")
-                )
+        if st.session_state.model_name:
+            st.markdown("**Modelo**")
+            st.caption(st.session_state.model_name)
 
-                case = snapshot.selection.case
+        st.divider()
+        st.caption("As três arquiteturas recebem o mesmo caso e orçamento.")
+        if st.button("＋ Nova análise", key="new_analysis", use_container_width=True):
+            reset_application()
 
-                if case is None:
-                    continue
 
-                # Cria uma identificação para a interface
-                label = (
-                    f"{case.repository} | "
-                    f"#{case.issue_number} | "
-                    f"Seed {case.seed} | "
-                    f"{path.name}"
-                )
-
-                snapshots.append({
-                    "label": label,
-                    "snapshot_path": path.resolve(),
-                    "metrics_path": metrics_path.resolve(),
-                    "snapshot": snapshot,
-                    "metrics": metrics,
-                    "case": case,
-                })
-
-            except Exception as exc:
-                errors.append(
-                    f"Não foi possível carregar {path.name}: {exc}"
-                )
-
-    # Exibe primeiro os snapshots mais recentes
-    snapshots.sort(
-        key=lambda item: item["snapshot_path"].stat().st_mtime,
-        reverse=True,
-    )
-
-    return snapshots, errors
-
+# ============================================================
+# FORMATAÇÃO E MÉTRICAS
+# ============================================================
 
 def format_number(value, decimals: int = 0) -> str:
-    """Formata números sem transformar valores ausentes em zero"""
-
     if value is None:
         return "Não informado"
-
-    if decimals:
-        return f"{value:,.{decimals}f}"
-
-    return f"{value:,}"
+    return f"{value:,.{decimals}f}" if decimals else f"{value:,}"
 
 
 def format_currency(value) -> str:
-    """Formata valores monetários em dólares"""
+    return "Indisponível" if value is None else f"US$ {value:.6f}"
 
-    if value is None:
-        return "Indisponível"
 
-    return f"US$ {value:.6f}"
+def render_discovery_metrics() -> None:
+    discovery = st.session_state.discovery
+    cols = st.columns(4)
+    cols[0].metric("Issues abertas", format_number(discovery.total_open_issues))
+    cols[1].metric("Estruturalmente válidas", format_number(discovery.structurally_valid_issues))
+    cols[2].metric("Classificadas", format_number(discovery.classified_issues))
+    cols[3].metric("Elegíveis", format_number(len(discovery.candidates)))
 
+
+def render_selection_metrics() -> None:
+    metrics = st.session_state.selection_metrics
+    if metrics is None:
+        st.info("Métricas da seleção não disponíveis.")
+        return
+
+    st.subheader("Métricas da seleção")
+    cols = st.columns(4)
+    cols[0].metric("Chamadas ao modelo", format_number(metrics.model_calls))
+    cols[1].metric("Tokens de entrada", format_number(metrics.input_tokens))
+    cols[2].metric("Tokens de saída", format_number(metrics.output_tokens))
+    cols[3].metric("Custo da seleção", format_currency(metrics.cost_usd))
+    st.caption(
+        f"Modelo: {metrics.model} · Latência: {metrics.latency_seconds:.2f} s · "
+        f"Status do custo: {metrics.cost_status}"
+    )
+
+
+# ============================================================
+# ETAPA 1 — DESCOBERTA
+# ============================================================
+
+def run_discovery(library_name: str, seed: int, max_issues: int) -> None:
+    """Executa o IssueSelector real do projeto."""
+    clear_discovery_data()
+
+    library = get_library(library_name)
+    model_name = get_llm_model()
+
+    with st.spinner("Consultando o GitHub e classificando as issues..."):
+        started = time.perf_counter()
+        llm = create_llm()
+        classifier = IssueClassifier(llm)
+        github_client = GitHubClient(token=os.getenv("GITHUB_TOKEN"))
+
+        selector = IssueSelector(
+            github_client=github_client,
+            classifier=classifier,
+            max_issues_to_classify=max_issues,
+        )
+        discovery = selector.discover_eligible_issues(library)
+        elapsed = time.perf_counter() - started
+        input_tokens, output_tokens = classifier.meter.token_usage()
+        model_calls = classifier.meter.model_calls
+
+    st.session_state.library_name = library_name
+    st.session_state.seed = seed
+    st.session_state.max_issues_to_classify = max_issues
+    st.session_state.model_name = model_name
+    st.session_state.selector = selector
+    st.session_state.discovery = discovery
+    st.session_state.discovery_elapsed = elapsed
+    st.session_state.discovery_input_tokens = input_tokens
+    st.session_state.discovery_output_tokens = output_tokens
+    st.session_state.discovery_model_calls = model_calls
+
+    # Registra também tentativas sem resultado elegível.
+    if discovery.status in {"error", "no_eligible_issue"}:
+        metrics = build_selection_metrics(
+            repository=library.repository,
+            seed=seed,
+            selection_status=discovery.status,
+            selected_issue_number=None,
+            model=model_name,
+            latency_seconds=elapsed,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            model_calls=model_calls,
+            selection_message=discovery.message,
+        )
+        st.session_state.selection_metrics = metrics
+        st.session_state.selection_metrics_path = save_selection_metrics(
+            metrics, SELECTIONS_DIR
+        )
+
+    st.session_state.current_step = 2
+    st.rerun()
+
+
+def render_library_step() -> None:
+    st.title("01. Escolha a biblioteca")
+    st.write(
+        "Selecione um repositório cadastrado. O seletor consultará as issues "
+        "abertas, aplicará filtros estruturais e classificará as candidatas."
+    )
+
+    library_names = sorted(LIBRARIES.keys())
+    selected_name = st.selectbox(
+        "Biblioteca",
+        options=library_names,
+        format_func=lambda name: f"{name} · {LIBRARIES[name].repository}",
+    )
+    library = get_library(selected_name)
+
+    with st.container(border=True):
+        st.markdown(f"### {library.repository}")
+        st.caption(
+            f"Python {library.python_version} · "
+            f"Testes: {' '.join(library.test_command)}"
+        )
+        st.write(
+            "Somente bibliotecas cadastradas no catálogo do projeto "
+            "podem ser selecionadas."
+        )
+
+    with st.expander("Configurações da descoberta"):
+        seed = st.number_input(
+            "Seed registrada",
+            min_value=0,
+            max_value=999999,
+            value=DEFAULT_SEED,
+            step=1,
+        )
+        max_issues = st.number_input(
+            "Máximo de issues a classificar",
+            min_value=1,
+            max_value=100,
+            value=50,
+            step=5,
+        )
+
+    st.info(
+        "A classificação utiliza o modelo configurado e pode gerar custos "
+        "de API. O conteúdo das issues é tratado como dado não confiável."
+    )
+    consent = st.checkbox(
+        "Estou ciente de que a descoberta utiliza chamadas ao modelo de IA."
+    )
+
+    if st.button(
+        "Buscar issues elegíveis",
+        type="primary",
+        use_container_width=True,
+        disabled=not consent,
+    ):
+        try:
+            run_discovery(selected_name, int(seed), int(max_issues))
+        except Exception as exc:
+            st.error(f"Não foi possível iniciar a descoberta: {exc}")
+
+
+# ============================================================
+# ETAPA 2 — SELEÇÃO HUMANA DA ISSUE
+# ============================================================
+
+def render_candidate_details(candidate) -> None:
+    st.subheader(f"#{candidate.issue_number} · {candidate.title}")
+
+    if candidate.html_url:
+        st.markdown(f"[Abrir issue original no GitHub]({candidate.html_url})")
+
+    cols = st.columns(3)
+    cols[0].metric("Categoria", candidate.category)
+    cols[1].metric("Complexidade", candidate.complexity)
+    cols[2].metric("Versão afetada", candidate.affected_ref)
+
+    st.markdown("**Motivo da elegibilidade**")
+    st.write(candidate.selection_reason)
+    st.caption("Labels: " + (", ".join(candidate.labels) or "Nenhuma"))
+
+    with st.expander("Descrição original da issue"):
+        st.text_area(
+            "Conteúdo recebido do GitHub",
+            value=candidate.description or "",
+            height=190,
+            disabled=True,
+            key=f"issue_description_{candidate.issue_number}",
+        )
+
+    with st.expander("Critérios de elegibilidade"):
+        criteria = [
+            ("Comportamento esperado claro", candidate.expected_behavior_clear),
+            ("Passos de reprodução claros", candidate.reproduction_steps_clear),
+            ("Escopo localizado", candidate.localized_scope),
+            ("Compatível com Linux, Docker e Pytest", candidate.linux_docker_pytest_compatible),
+            ("Não depende de serviço externo", not candidate.requires_external_service),
+            ("Não depende de hardware", not candidate.requires_hardware),
+            ("Não depende de segredos", not candidate.requires_secrets),
+            ("Não depende de rede nos testes", not candidate.requires_network_during_tests),
+        ]
+        left, right = st.columns(2)
+        for index, (label, passed) in enumerate(criteria):
+            with (left if index % 2 == 0 else right):
+                st.write(f"{'✓' if passed else '✗'} {label}")
+
+
+def confirm_issue_selection(issue_numbers: list[int]) -> None:
+    """Registra uma ou mais escolhas humanas e congela cada caso."""
+    if not issue_numbers:
+        raise ValueError("Selecione pelo menos uma issue.")
+
+    library = get_library(st.session_state.library_name)
+    selector = st.session_state.selector
+    discovery = st.session_state.discovery
+    seed = st.session_state.seed
+
+    selections = [
+        selector.select_candidate(
+            library=library,
+            discovery=discovery,
+            issue_number=number,
+            seed=seed,
+        )
+        for number in issue_numbers
+    ]
+
+    candidates_by_number = {
+        item.issue_number: item
+        for item in discovery.candidates
+    }
+    selected_candidates = [
+        candidates_by_number[number]
+        for number in issue_numbers
+    ]
+
+    # O primeiro snapshot é a entrada principal do CLI.
+    snapshot_path = save_selection_snapshot(
+        library=library,
+        selection=selections[0],
+        output_dir=SELECTIONS_DIR,
+    )
+
+    # Os demais snapshots preservam a seleção auditável.
+    # O CLI recebe os respectivos IssueCase por meio de --case.
+    additional_cases_dir = SELECTIONS_DIR / "additional_cases"
+    additional_cases_dir.mkdir(parents=True, exist_ok=True)
+    extra_case_paths = []
+
+    for item in selections[1:]:
+        case = item.case
+
+        # Também salva o snapshot completo de cada seleção.
+        save_selection_snapshot(
+            library=library,
+            selection=item,
+            output_dir=SELECTIONS_DIR,
+        )
+
+        case_path = additional_cases_dir / (
+            f"{case.case_id}-seed-{seed}.json"
+        )
+        content = case.model_dump_json(indent=2)
+
+        if case_path.exists():
+            existing = case_path.read_text(encoding="utf-8")
+            if existing != content:
+                raise FileExistsError(
+                    f"Já existe um caso diferente em {case_path}"
+                )
+        else:
+            case_path.write_text(content, encoding="utf-8")
+
+        extra_case_paths.append(case_path)
+
+    selected_numbers_text = ", ".join(
+        f"#{number}" for number in issue_numbers
+    )
+
+    # A descoberta/classificação é compartilhada pelo conjunto.
+    # O CLI valida esta métrica contra o primeiro caso do snapshot.
+    metrics = build_selection_metrics(
+        repository=library.repository,
+        seed=seed,
+        selection_status=selections[0].status,
+        selected_issue_number=selections[0].case.issue_number,
+        model=st.session_state.model_name,
+        latency_seconds=st.session_state.discovery_elapsed,
+        input_tokens=st.session_state.discovery_input_tokens,
+        output_tokens=st.session_state.discovery_output_tokens,
+        model_calls=st.session_state.discovery_model_calls,
+        selection_message=(
+            f"Seleção manual dos casos: {selected_numbers_text}"
+        ),
+    )
+    metrics_path = save_selection_metrics(metrics, SELECTIONS_DIR)
+
+    st.session_state.selection = selections[0]
+    st.session_state.selections = selections
+    st.session_state.selected_candidates = selected_candidates
+    st.session_state.extra_case_paths = extra_case_paths
+    st.session_state.selection_metrics = metrics
+    st.session_state.snapshot_path = snapshot_path
+    st.session_state.selection_metrics_path = metrics_path
+    st.session_state.current_step = 3
+    st.rerun()
+
+
+def render_issue_step() -> None:
+    st.title("02. Issues elegíveis")
+    discovery = st.session_state.discovery
+
+    if discovery is None:
+        st.warning("Nenhuma descoberta foi realizada.")
+        return
+
+    st.write(discovery.message)
+    render_discovery_metrics()
+
+    if discovery.status != "completed":
+        if discovery.status == "no_eligible_issue":
+            st.warning("Nenhuma issue atendeu aos critérios de elegibilidade.")
+        else:
+            st.error(discovery.message)
+
+        if st.button("Voltar para a biblioteca"):
+            st.session_state.current_step = 1
+            st.rerun()
+        return
+
+    candidates = {item.issue_number: item for item in discovery.candidates}
+    st.divider()
+    st.subheader("Escolha as issues que entrarão no benchmark")
+    st.caption(
+        "Você pode selecionar uma ou mais issues. Cada issue selecionada "
+        "será executada pelas três arquiteturas, permitindo comparar "
+        "Workflow, Single Agent e Multi-Agent sobre os mesmos casos."
+    )
+
+    issue_numbers = st.multiselect(
+        "Issues elegíveis",
+        options=list(candidates),
+        format_func=lambda number: (
+            f"#{number} · {candidates[number].title}"
+        ),
+        key="issue_choices",
+    )
+
+    if issue_numbers:
+        st.markdown("#### Issues selecionadas para o experimento")
+        for number in issue_numbers:
+            candidate = candidates[number]
+            with st.expander(
+                f"#{candidate.issue_number} · {candidate.title}",
+                expanded=(len(issue_numbers) == 1),
+            ):
+                render_candidate_details(candidate)
+    else:
+        st.info("Selecione pelo menos uma issue para continuar.")
+
+    st.divider()
+    left, right = st.columns(2)
+    with left:
+        if st.button("Voltar", use_container_width=True):
+            st.session_state.current_step = 1
+            st.rerun()
+    with right:
+        if st.button(
+            f"Confirmar {len(issue_numbers)} issue(s) e continuar",
+            type="primary",
+            use_container_width=True,
+            disabled=not issue_numbers,
+        ):
+            try:
+                confirm_issue_selection(
+                    [int(number) for number in issue_numbers]
+                )
+            except Exception as exc:
+                st.error(f"Não foi possível congelar a seleção: {exc}")
+
+
+# ============================================================
+# DOCKER E EXECUÇÃO DO BENCHMARK
+# ============================================================
 
 def check_docker() -> tuple[bool, str]:
-    """Verifica o Docker Engine e a imagem do sandbox"""
-
-    # Confirma que o Docker está instalado
     if shutil.which("docker") is None:
-        return False, "Docker não encontrado no PATH"
+        return False, "Docker não foi encontrado no PATH."
 
     try:
-        # Verifica a comunicação com o Docker Engine
         engine = subprocess.run(
             ["docker", "info"],
             capture_output=True,
@@ -162,11 +717,9 @@ def check_docker() -> tuple[bool, str]:
             timeout=30,
             check=False,
         )
-
         if engine.returncode != 0:
-            return False, "Docker Engine não está disponível"
+            return False, "Docker Engine não está disponível."
 
-        # Verifica se a imagem do projeto foi construída
         image = subprocess.run(
             ["docker", "image", "inspect", DEFAULT_SANDBOX_IMAGE],
             capture_output=True,
@@ -174,85 +727,65 @@ def check_docker() -> tuple[bool, str]:
             timeout=30,
             check=False,
         )
-
         if image.returncode != 0:
             return False, (
                 f"Imagem {DEFAULT_SANDBOX_IMAGE} não encontrada. "
-                "Construa a imagem antes de executar o benchmark"
+                "Construa-a com: docker build -t "
+                f"{DEFAULT_SANDBOX_IMAGE} -f docker/Dockerfile docker/"
             )
 
-        return True, "Docker Engine e imagem disponíveis"
-
+        return True, "Docker Engine e imagem de sandbox disponíveis."
     except subprocess.TimeoutExpired:
-        return False, "Tempo esgotado ao verificar o Docker"
-
+        return False, "Tempo esgotado ao verificar o Docker."
     except OSError as exc:
         return False, f"Falha ao consultar Docker: {exc}"
 
 
 def execute_benchmark(
-    selected: dict,
     max_attempts: int,
     max_tool_calls: int,
     max_seconds: int,
     max_tokens: int,
     max_generation_attempts: int,
 ) -> None:
-    """Executa o benchmark completo utilizando o orquestrador existente"""
-
-    # Gera um diretório exclusivo para esta execução
+    """
+    Chama src.experiment, que executa as três arquiteturas sobre o
+    mesmo conjunto de casos, com orçamento comum, workspaces
+    independentes e avaliação por rubricas/testes gerados antes
+    da resolução.
+    """
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    output_dir = STREAMLIT_RESULTS_DIR / f"run_{timestamp}"
 
-    output_dir = (
-        RESULTS_DIR
-        / "streamlit"
-        / f"run_{timestamp}"
-    )
-
-    # Monta o comando usando o módulo oficial do experimento
     command = [
-        sys.executable,
-        "-u",
-        "-m",
-        "src.experiment",
-        "--out",
-        str(output_dir),
-        "--snapshot",
-        str(selected["snapshot_path"]),
-        "--selection-metrics",
-        str(selected["metrics_path"]),
-        "--backend",
-        "docker",
-        "--max-attempts",
-        str(max_attempts),
-        "--max-tool-calls",
-        str(max_tool_calls),
-        "--max-seconds",
-        str(max_seconds),
-        "--max-tokens",
-        str(max_tokens),
-        "--max-generation-attempts",
-        str(max_generation_attempts),
+        sys.executable, "-u", "-m", "src.experiment",
+        "--out", str(output_dir),
+        "--snapshot", str(st.session_state.snapshot_path),
+        "--selection-metrics", str(st.session_state.selection_metrics_path),
+        "--backend", "docker",
+        "--max-attempts", str(max_attempts),
+        "--max-tool-calls", str(max_tool_calls),
+        "--max-seconds", str(max_seconds),
+        "--max-tokens", str(max_tokens),
+        "--max-generation-attempts", str(max_generation_attempts),
     ]
 
-    # Prepara o ambiente do processo filho
+    # Cada caso adicional é passado ao CLI pelo argumento repetível --case.
+    for case_path in st.session_state.extra_case_paths:
+        command.extend(["--case", str(case_path)])
+
     environment = os.environ.copy()
     environment["PYTHONUNBUFFERED"] = "1"
     environment["PYTHONIOENCODING"] = "utf-8"
 
-    logs = []
-
-    st.subheader("Execução do benchmark")
-
+    logs: list[str] = []
     log_placeholder = st.empty()
 
     try:
-        # Inicia o experimento em um processo independente
         with st.status(
-            "Executando as três arquiteturas...",
+            "Executando Workflow, Single Agent e Multi-Agent...",
             expanded=True,
-        ) as execution_status:
-
+        ) as status:
             process = subprocess.Popen(
                 command,
                 cwd=PROJECT_ROOT,
@@ -265,14 +798,9 @@ def execute_benchmark(
                 bufsize=1,
             )
 
-            # Atualiza os logs enquanto o experimento executa
             if process.stdout is not None:
-
                 for line in process.stdout:
-
                     logs.append(line.rstrip())
-
-                    # Mantém os últimos registros visíveis
                     log_placeholder.code(
                         "\n".join(logs[-150:]),
                         language="text",
@@ -280,347 +808,254 @@ def execute_benchmark(
 
             return_code = process.wait()
 
-            if return_code == 0:
-
-                execution_status.update(
-                    label="Benchmark concluído com sucesso",
-                    state="complete",
-                    expanded=False,
-                )
-
-                # Registra a localização da execução
-                st.session_state["last_run_dir"] = str(output_dir)
-
-                st.success("As três arquiteturas foram executadas")
-
-                report_path = output_dir / "report.md"
-
-                if report_path.exists():
-
-                    st.subheader("Relatório produzido")
-
-                    st.markdown(
-                        report_path.read_text(encoding="utf-8")
-                    )
-
-            else:
-
-                execution_status.update(
+            if return_code != 0:
+                status.update(
                     label="Falha na execução do benchmark",
                     state="error",
                     expanded=True,
                 )
+                st.error(f"O processo terminou com código {return_code}.")
+                st.code("\n".join(logs[-100:]), language="text")
+                return
 
-                st.error(
-                    f"O processo terminou com código {return_code}"
+            report_path = output_dir / "report.md"
+            if not report_path.exists():
+                status.update(
+                    label="Relatório não encontrado",
+                    state="error",
+                    expanded=True,
                 )
+                st.error("A execução terminou, mas report.md não foi gerado.")
+                return
 
-                st.code(
-                    "\n".join(logs[-100:]),
-                    language="text",
-                )
+            status.update(
+                label="Benchmark concluído com sucesso",
+                state="complete",
+                expanded=False,
+            )
+
+        st.session_state.last_run_dir = str(output_dir)
+        st.session_state.current_step = 4
+        st.rerun()
 
     except Exception as exc:
+        st.error(f"Não foi possível executar o benchmark: {exc}")
 
-        st.error(
-            f"Não foi possível iniciar o experimento: {exc}"
+
+# ============================================================
+# ETAPA 3 — ORQUESTRAÇÃO
+# ============================================================
+
+def render_security_controls() -> None:
+    with st.expander("Segurança, isolamento e aprovação humana"):
+        st.markdown(
+            """
+            - O conteúdo das issues é tratado como dado não confiável.
+            - O seletor aplica filtros estruturais e política de elegibilidade.
+            - O usuário confirma manualmente as issues antes da execução.
+            - Os resolvedores recebem ferramentas limitadas ao workspace.
+            - As arquiteturas executam em workspaces Docker independentes.
+            - Rubricas e testes privados são preparados antes da resolução
+              e não são entregues aos resolvedores.
+            - O sistema não publica automaticamente patches ou pull requests.
+            """
         )
 
 
-def discover_reports() -> list[Path]:
-    """Localiza relatórios públicos de experimentos anteriores"""
+def render_orchestration_step() -> None:
+    st.title("03. Orquestração")
 
-    if not RESULTS_DIR.exists():
-        return []
+    selections = st.session_state.selections
+    candidates = st.session_state.selected_candidates
 
-    reports = list(RESULTS_DIR.rglob("report.md"))
+    if not selections or not candidates:
+        st.warning("Confirme pelo menos uma issue antes da orquestração.")
+        return
 
-    # Ordena os relatórios pela data de modificação
-    reports.sort(
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
+    st.success(
+        f"{len(selections)} issue(s) aprovada(s) pelo usuário "
+        "e congelada(s) para o experimento."
     )
 
-    return reports
-
-
-def render_overview(selected: dict) -> None:
-    """Apresenta as informações da issue congelada"""
-
-    case = selected["case"]
-    metrics = selected["metrics"]
-
-    st.header("Visão geral")
-
-    st.write(
-        "Issue selecionada e congelada para o experimento"
-    )
-
-    # Identificação do caso
-    st.subheader(case.title)
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Repositório",
-        case.repository,
-    )
-
-    col2.metric(
-        "Issue",
-        f"#{case.issue_number}",
-    )
-
-    col3.metric(
-        "Seed",
-        str(case.seed),
-    )
-
-    # Informações técnicas do caso
-    with st.expander("Detalhes da issue", expanded=True):
-
-        st.markdown(case.description or "Sem descrição disponível")
-
-        st.markdown("**Commit congelado**")
-
-        st.code(case.base_commit, language="text")
-
-        st.write(f"Versão Python: {case.python_version}")
-
-        st.write(
-            f"Motivo da seleção: {case.selection_reason}"
-        )
-
-    # Métricas da seleção
-    st.divider()
-
-    st.subheader("Métricas da seleção")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Chamadas ao modelo",
-        format_number(metrics.model_calls),
-    )
-
-    col2.metric(
-        "Tokens de entrada",
-        format_number(metrics.input_tokens),
-    )
-
-    col3.metric(
-        "Tokens de saída",
-        format_number(metrics.output_tokens),
-    )
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Latência",
-        f"{format_number(metrics.latency_seconds, 2)} s",
-    )
-
-    col2.metric(
-        "Custo da seleção",
-        format_currency(metrics.cost_usd),
-    )
-
-    col3.metric(
-        "Modelo",
-        metrics.model,
-    )
+    for item, candidate in zip(selections, candidates):
+        case = item.case
+        with st.container(border=True):
+            st.markdown(f"### #{case.issue_number} · {case.title}")
+            st.caption(case.repository)
+            st.write(candidate.selection_reason)
+            cols = st.columns(3)
+            cols[0].metric("Seed", str(case.seed))
+            cols[1].metric("Versão Python", case.python_version)
+            cols[2].metric("Método", item.selection_method)
+            st.caption(f"Commit congelado: {case.base_commit}")
 
     st.caption(
-        f"Snapshot: {selected['snapshot_path']}"
+        "Todas as issues selecionadas serão submetidas às três arquiteturas."
+    )
+    st.caption(
+        "Lista de issues elegíveis preservada no snapshot principal: "
+        + ", ".join(
+            f"#{number}"
+            for number in selections[0].eligible_issue_numbers
+        )
     )
 
+    render_selection_metrics()
+    st.divider()
+    st.subheader("Arquiteturas do experimento")
 
-def render_execution(selected: dict) -> None:
-    """Apresenta os controles para executar o benchmark"""
-
-    st.header("Executar benchmark")
-
-    st.write(
-        "O sistema executará Workflow, Single Agent e Multi-Agent "
-        "sobre a mesma issue congelada"
-    )
-
-    metrics = selected["metrics"]
-
-    configured_model = os.getenv("LLM_MODEL", "").strip()
-    api_key_available = bool(
-        os.getenv("GOOGLE_API_KEY", "").strip()
-    )
-
-    # Verifica se o modelo corresponde ao utilizado na seleção
-    model_matches = (
-        configured_model == metrics.model
-        and bool(configured_model)
-    )
+    cols = st.columns(3)
+    architectures = [
+        ("01 · Workflow", "Fluxo fixo com etapas e decisões predefinidas."),
+        ("02 · Single Agent", "Um agente conduz investigação e resolução."),
+        ("03 · Multi-Agent", "Supervisor coordena agentes especialistas."),
+    ]
+    for col, (name, description) in zip(cols, architectures):
+        with col:
+            with st.container(border=True):
+                st.markdown(f"**{name}**")
+                st.caption(description)
 
     st.info(
-        f"Modelo configurado: {configured_model or 'Não configurado'}"
+        "As três arquiteturas receberão os mesmos casos e orçamento. "
+        "Cada uma executará em workspaces independentes preparados "
+        "a partir do commit correspondente."
     )
-
-    if not api_key_available:
-        st.error("GOOGLE_API_KEY não foi configurada no arquivo .env")
-
-    if not model_matches:
-        st.warning(
-            f"O modelo configurado precisa ser {metrics.model}, "
-            "o mesmo utilizado na seleção congelada"
-        )
-
-    st.warning(
-        "A execução realiza chamadas reais ao Gemini e pode gerar "
-        "custos de API. As três arquiteturas serão executadas "
-        "sequencialmente"
-    )
+    render_security_controls()
 
     st.divider()
+    st.subheader("Orçamento computacional comum")
+    st.caption("Os mesmos limites serão aplicados às três arquiteturas.")
 
-    st.subheader("Orçamento computacional")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
+    left, right = st.columns(2)
+    with left:
         max_attempts = st.number_input(
             "Tentativas de implementação",
-            min_value=1,
-            max_value=10,
-            value=3,
-            step=1,
+            min_value=1, max_value=10,
+            value=DEFAULT_BUDGET.max_attempts,
+            step=1, key="budget_attempts",
         )
-
         max_tool_calls = st.number_input(
             "Chamadas de ferramentas",
-            min_value=1,
-            max_value=100,
-            value=30,
-            step=1,
+            min_value=1, max_value=100,
+            value=DEFAULT_BUDGET.max_tool_calls,
+            step=1, key="budget_tool_calls",
         )
-
         max_generation_attempts = st.number_input(
-            "Tentativas de geração de rubricas",
-            min_value=1,
-            max_value=20,
-            value=6,
-            step=1,
+            "Tentativas de geração das rubricas",
+            min_value=1, max_value=20,
+            value=MAX_GENERATION_ATTEMPTS,
+            step=1, key="budget_generation",
         )
-
-    with col2:
-
+    with right:
         max_seconds = st.number_input(
             "Tempo máximo por arquitetura (segundos)",
-            min_value=60,
-            max_value=3600,
-            value=600,
-            step=60,
+            min_value=60, max_value=3600,
+            value=DEFAULT_BUDGET.max_seconds,
+            step=60, key="budget_seconds",
         )
-
         max_tokens = st.number_input(
             "Tokens máximos por arquitetura",
-            min_value=10000,
-            max_value=1000000,
-            value=200000,
-            step=10000,
+            min_value=10000, max_value=1000000,
+            value=DEFAULT_BUDGET.max_tokens,
+            step=10000, key="budget_tokens",
         )
 
-    st.divider()
-
-    # Exige confirmação antes de iniciar chamadas pagas
+    st.caption(
+        "Geração de rubricas e avaliação são etapas separadas e "
+        "também aparecem no relatório de métricas."
+    )
+    st.warning(
+        "A execução realiza chamadas reais ao modelo e pode gerar custos de API."
+    )
     confirmed = st.checkbox(
-        "Estou ciente de que o benchmark pode gerar custos de API",
+        "Confirmo a execução das três arquiteturas e estou ciente "
+        "dos possíveis custos de API."
     )
 
-    can_execute = (
-        confirmed
-        and api_key_available
-        and model_matches
+    left, right = st.columns(2)
+    with left:
+        if st.button("Voltar para as issues", use_container_width=True):
+            st.session_state.current_step = 2
+            st.rerun()
+    with right:
+        if st.button(
+            "Iniciar orquestração",
+            type="primary",
+            use_container_width=True,
+            disabled=not confirmed,
+        ):
+            available, message = check_docker()
+            if not available:
+                st.error(message)
+            else:
+                st.success(message)
+                execute_benchmark(
+                    max_attempts=int(max_attempts),
+                    max_tool_calls=int(max_tool_calls),
+                    max_seconds=int(max_seconds),
+                    max_tokens=int(max_tokens),
+                    max_generation_attempts=int(max_generation_attempts),
+                )
+
+
+# ============================================================
+# ETAPA 4 — RESULTADOS
+# ============================================================
+
+def render_results_step() -> None:
+    st.title("04. Resultados")
+
+    run_dir = st.session_state.last_run_dir
+    if not run_dir:
+        st.warning("Ainda não existe uma execução concluída nesta sessão.")
+        return
+
+    report_path = Path(run_dir) / "report.md"
+    if not report_path.exists():
+        st.error("O relatório não foi encontrado no diretório da execução.")
+        return
+
+    report = report_path.read_text(encoding="utf-8")
+
+    st.success("As três arquiteturas foram executadas e avaliadas.")
+    st.caption(
+        "O relatório apresenta taxa de acerto, tokens, latência, custo "
+        "e resultados por arquitetura."
+    )
+
+    st.download_button(
+        "Baixar relatório Markdown",
+        data=report,
+        file_name="ai-issue-resolver-report.md",
+        mime="text/markdown",
+        use_container_width=True,
+    )
+
+    st.divider()
+    st.subheader("Relatório comparativo")
+    st.markdown(report)
+
+    st.caption(f"Diretório da execução: {run_dir}")
+    st.info(
+        "Os resultados devem alimentar o README técnico e os slides. "
+        "A apresentação também deve discutir falhas, limitações e "
+        "a justificativa da arquitetura escolhida."
     )
 
     if st.button(
-        "Executar benchmark completo",
+        "＋ Iniciar nova análise",
         type="primary",
-        disabled=not can_execute,
         use_container_width=True,
     ):
-
-        # Confirma a disponibilidade do Docker antes da execução
-        docker_available, docker_message = check_docker()
-
-        if not docker_available:
-
-            st.error(docker_message)
-
-        else:
-
-            st.success(docker_message)
-
-            execute_benchmark(
-                selected=selected,
-                max_attempts=int(max_attempts),
-                max_tool_calls=int(max_tool_calls),
-                max_seconds=int(max_seconds),
-                max_tokens=int(max_tokens),
-                max_generation_attempts=int(max_generation_attempts),
-            )
+        reset_application()
 
 
-def render_results() -> None:
-    """Apresenta os relatórios gerados pelos experimentos"""
-
-    st.header("Resultados dos experimentos")
-
-    reports = discover_reports()
-
-    if not reports:
-
-        st.info(
-            "Nenhum relatório foi encontrado. "
-            "Execute um benchmark para gerar os primeiros resultados"
-        )
-
-        return
-
-    # Cria opções com os caminhos relativos dos relatórios
-    report_options = {
-        str(path.relative_to(PROJECT_ROOT)): path
-        for path in reports
-    }
-
-    selected_report = st.selectbox(
-        "Selecione um relatório",
-        options=list(report_options.keys()),
-    )
-
-    report_path = report_options[selected_report]
-
-    # Exibe a data da última modificação
-    modified_at = datetime.fromtimestamp(
-        report_path.stat().st_mtime
-    )
-
-    st.caption(
-        f"Última atualização: {modified_at:%d/%m/%Y %H:%M:%S}"
-    )
-
-    st.divider()
-
-    # Apresenta o conteúdo do relatório
-    content = report_path.read_text(encoding="utf-8")
-
-    st.markdown(content)
-
+# ============================================================
+# MAIN
+# ============================================================
 
 def main() -> None:
-    """Inicializa e controla a aplicação Streamlit"""
-
-    # Carrega as variáveis do arquivo .env
-    load_dotenv(PROJECT_ROOT / ".env")
-
-    # Configura a página
     st.set_page_config(
         page_title="AI Issue Resolver",
         page_icon="🧩",
@@ -628,89 +1063,25 @@ def main() -> None:
         initial_sidebar_state="expanded",
     )
 
-    st.title("AI Issue Resolver")
+    load_dotenv(PROJECT_ROOT / ".env")
+    initialize_state()
+    apply_design()
+    render_sidebar()
+    render_header()
 
-    st.caption(
-        "Sistema experimental de resolução automática de issues "
-        "com comparação entre arquiteturas agênticas"
-    )
+    step = st.session_state.current_step
 
-    # Descobre os casos disponíveis
-    snapshots, errors = discover_snapshots()
-
-    if not snapshots:
-
-        st.error(
-            "Nenhum snapshot válido com métricas foi encontrado"
-        )
-
-        if errors:
-            with st.expander("Detalhes dos problemas"):
-                st.write(errors)
-
-        return
-
-    # Menu lateral
-    with st.sidebar:
-
-        st.title("Navegação")
-
-        page = st.radio(
-            "Selecione uma página",
-            [
-                "Visão geral",
-                "Executar benchmark",
-                "Resultados",
-            ],
-        )
-
-        st.divider()
-
-        st.caption("Configuração atual")
-
-        st.write(
-            f"Modelo: {os.getenv('LLM_MODEL', 'Não configurado')}"
-        )
-
-        st.write(
-            f"Snapshots disponíveis: {len(snapshots)}"
-        )
-
-    # Seleção do caso congelado
-    selected_label = st.selectbox(
-        "Issue congelada",
-        options=[
-            item["label"]
-            for item in snapshots
-        ],
-    )
-
-    selected = next(
-        item
-        for item in snapshots
-        if item["label"] == selected_label
-    )
-
-    # Exibe avisos sobre arquivos ignorados
-    if errors:
-
-        with st.expander("Avisos sobre snapshots"):
-
-            for error in errors:
-                st.warning(error)
-
-    # Direciona para a página selecionada
-    if page == "Visão geral":
-
-        render_overview(selected)
-
-    elif page == "Executar benchmark":
-
-        render_execution(selected)
-
-    elif page == "Resultados":
-
-        render_results()
+    if step == 1:
+        render_library_step()
+    elif step == 2:
+        render_issue_step()
+    elif step == 3:
+        render_orchestration_step()
+    elif step == 4:
+        render_results_step()
+    else:
+        st.session_state.current_step = 1
+        st.rerun()
 
 
 if __name__ == "__main__":
