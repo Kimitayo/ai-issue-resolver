@@ -2,8 +2,8 @@
 """Executa o experimento com a issue e as métricas congeladas.
 
 Utiliza o snapshot do Issue Selector e seu arquivo de métricas.
-Executa Workflow, Single Agent e Multi-Agent sobre o mesmo caso.
-Mantém o ambiente de fixture até a integração do integrante 2.
+Executa Workflow, Single Agent e Multi-Agent sobre o mesmo caso,
+em sandboxes isolados via SandboxEnvironmentManager (Docker por padrão).
 """
 
 import argparse
@@ -17,10 +17,10 @@ from src.architectures.single_agent import SingleAgentResolver
 from src.architectures.workflow import WorkflowResolver
 from src.common.config import DEFAULT_BUDGET, get_llm_model
 from src.common.llm import create_llm
+from src.environments.adapter import SandboxEnvironmentManager
 from src.evaluation.agents import GeminiJudge, GeminiProposer
 from src.evaluation.evaluator import IssueEvaluator
 from src.evaluation.store import ArtifactStore
-from src.experiment.placeholders import FixtureEnvironmentManager
 from src.experiment.runner import run_experiment
 from src.selection.metrics import SelectionMetrics
 from src.selection.snapshot import load_selection_snapshot
@@ -112,6 +112,20 @@ def main() -> None:
         help="Arquivo JSON das métricas da seleção",
     )
 
+    parser.add_argument(
+        "--backend",
+        choices=("docker", "local"),
+        default="docker",
+        help="Backend de isolamento do sandbox (padrão: docker)",
+    )
+
+    parser.add_argument(
+        "--max-generation-attempts",
+        type=int,
+        default=6,
+        help="Máximo de tentativas do gerador de rubricas por caso (padrão: 6)",
+    )
+
     args = parser.parse_args()
 
     # Carrega as variáveis de ambiente
@@ -182,6 +196,7 @@ def main() -> None:
     evaluator = IssueEvaluator(
         ArtifactStore(),
         GeminiProposer(llm),
+        max_generation_attempts=args.max_generation_attempts,
         judge=GeminiJudge(llm),
     )
 
@@ -191,11 +206,10 @@ def main() -> None:
     }
 
     with tempfile.TemporaryDirectory() as tmp:
-
-        # PLACEHOLDER(integrante 2):
-        # substituir pelo EnvironmentManager real com Docker e isolamento.
-
-        env = FixtureEnvironmentManager(Path(tmp))
+        env = SandboxEnvironmentManager(
+            backend=args.backend,
+            base_temp_dir=Path(tmp),
+        )
 
         # 8. Executa o experimento
         run_experiment(
