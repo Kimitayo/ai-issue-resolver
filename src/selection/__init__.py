@@ -32,6 +32,9 @@ from src.selection.snapshot import (
     load_selection_snapshot,
 )
 
+# Mantém compatibilidade com o contrato de integração
+Selector = IssueSelector
+
 
 __all__ = [
     "LIBRARIES",
@@ -46,6 +49,7 @@ __all__ = [
     "assess_eligibility",
     "precheck_issue",
     "IssueSelector",
+    "Selector",
     "SelectionSnapshot",
     "save_selection_snapshot",
     "load_selection_snapshot",
