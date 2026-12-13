@@ -13,6 +13,11 @@ from src.selection.github_client import (
     GitHubClient,
 )
 
+from src.selection.classifier import (
+    IssueClassifier,
+    IssueClassifierError,
+)
+
 
 __all__ = [
     "LIBRARIES",
@@ -21,4 +26,6 @@ __all__ = [
     "list_libraries",
     "GitHubAPIError",
     "GitHubClient",
+    "IssueClassifier",
+    "IssueClassifierError",
 ]
