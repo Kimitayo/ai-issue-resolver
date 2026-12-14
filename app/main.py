@@ -168,7 +168,8 @@ def apply_design() -> None:
 
     .block-container {
         width:100%!important; max-width:100%!important;
-        padding:32px clamp(20px,4vw,64px) 48px!important;
+        /* 3.75rem = altura da barra fixa do Streamlit, que cobria o topo do cabeçalho */
+        padding:calc(3.75rem + 24px) clamp(20px,4vw,64px) 48px!important;
         margin:0!important; background:transparent!important;
     }
 
@@ -250,7 +251,7 @@ def apply_design() -> None:
     hr { border-color:var(--border)!important; }
 
     @media(max-width:700px) {
-        .block-container { padding:22px 15px 32px!important; }
+        .block-container { padding:calc(3.75rem + 14px) 15px 32px!important; }
         .hero-title { font-size:22px; }
         .hero-status { display:none; }
     }
