@@ -422,9 +422,15 @@ def step_available(step: int) -> bool:
             and st.session_state.selection_metrics_path is not None
         )
     if step == 4:
-        run_dir = st.session_state.last_run_dir
-        return bool(run_dir and (Path(run_dir) / "report.md").exists())
+        return bool(saved_reports())
     return False
+
+
+def saved_reports() -> list[Path]:
+    """Relatórios já gerados em results/ (desta sessão ou de rodadas anteriores), mais recentes primeiro."""
+    if not RESULTS_DIR.exists():
+        return []
+    return sorted(RESULTS_DIR.rglob("report.md"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 def render_sidebar() -> None:
@@ -1210,15 +1216,22 @@ def render_orchestration_step() -> None:
 def render_results_step() -> None:
     st.title("04. Resultados")
 
-    run_dir = st.session_state.last_run_dir
-    if not run_dir:
-        st.warning("Ainda não existe uma execução concluída nesta sessão.")
+    reports = saved_reports()
+    if not reports:
+        st.warning("Ainda não existe nenhum relatório em results/.")
         return
 
-    report_path = Path(run_dir) / "report.md"
-    if not report_path.exists():
-        st.error("O relatório não foi encontrado no diretório da execução.")
-        return
+    # Execução desta sessão vem selecionada; rodadas anteriores (ex.: os 3 casos) ficam na lista.
+    run_dirs = [path.parent for path in reports]
+    current = st.session_state.last_run_dir
+    default = next((i for i, d in enumerate(run_dirs) if str(d) == str(current)), 0)
+    run_dir = st.selectbox(
+        "Relatório",
+        run_dirs,
+        index=default,
+        format_func=lambda d: str(d.relative_to(RESULTS_DIR)),
+    )
+    report_path = run_dir / "report.md"
 
     report = report_path.read_text(encoding="utf-8")
 
